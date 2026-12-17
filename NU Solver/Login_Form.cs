@@ -89,13 +89,23 @@ namespace NU_Solver
                 if (reader.Read())
                 {
                     string filename = reader[0].ToString();
-                    //SolveWindow slw = new SolveWindow(filename, username, getSub(filename), this, false);
-                    //this.Hide();
-                    //slw.Show();
-                    H_solve slw = new H_solve(filename, username, getSub(filename), this, false);
-                    this.Hide();
-                    slw.Show();
-                    //this.Close();
+                    reader.Dispose();
+                    bool isMcq = McqManager.IsMcqFile(con, filename);
+                    con.Close();
+                    con.Dispose();
+                    if (isMcq)
+                    {
+                        McqSolveForm mcqSlw = new McqSolveForm(filename, username, new H_file_list(username, this));
+                        this.Hide();
+                        mcqSlw.Show();
+                    }
+                    else
+                    {
+                        H_solve slw = new H_solve(filename, username, getSub(filename), this, false);
+                        this.Hide();
+                        slw.Show();
+                    }
+                    return;
                 }
                 else
                 {

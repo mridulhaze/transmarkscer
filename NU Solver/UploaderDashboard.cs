@@ -32,6 +32,7 @@ namespace NU_Solver
         {
             dgvSolverReport.SelectionChanged += dgvSolverReport_SelectionChanged;
             dgvSolverReport.CellClick += dgvSolverReport_CellClick;
+            dgvUnsolvedFiles.CellDoubleClick += dgvUnsolvedFiles_CellDoubleClick;
         }
 
         public void LoadDashboardData()
@@ -185,39 +186,38 @@ namespace NU_Solver
                 SqlConnection con = Database.GetConnectionObj();
                 if (con == null) return;
 
+                try { McqManager.EnsureMcqSchema(con); } catch { }
+
                 pnlRightGroup.Text = string.Format("📁 Uploaded Files: {0} ({1})", fullName, targetUser);
+
+                string selectCols = @"
+                        SELECT 
+                            f.file_name AS [File Name],
+                            ISNULL(f.file_type, 'H_TYPE') AS [Type],
+                            ISNULL(f.pap_code, '') AS [Paper Code],
+                            ISNULL(f.exm_code, '201') AS [Exam Code],
+                            ISNULL(f.exm_year, '2026') AS [Exam Year],
+                            ISNULL(f.solver_name, 'UNASSIGNED') AS [Assigned Solver],
+                            ISNULL(f.solve_status, 'PENDING') AS [Status],
+                            ISNULL(CONVERT(VARCHAR, f.start_date, 120), 'Unassigned') AS [Started At],
+                            CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
+                                 THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name)
+                                 ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name)
+                            END AS [Total Rows],
+                            CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
+                                 THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name AND ISNULL(m.err_dscr, '') <> '')
+                                 ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '')
+                            END AS [Error Rows]
+                        FROM dbo.H_file_list f ";
 
                 SqlCommand cmdFiles;
                 if (targetUser == "ALL")
                 {
-                    cmdFiles = new SqlCommand(@"
-                        SELECT 
-                            f.file_name AS [File Name],
-                            ISNULL(f.pap_code, '') AS [Paper Code],
-                            ISNULL(f.exm_code, '201') AS [Exam Code],
-                            ISNULL(f.exm_year, '2026') AS [Exam Year],
-                            ISNULL(f.solver_name, 'UNASSIGNED') AS [Assigned Solver],
-                            ISNULL(f.solve_status, 'PENDING') AS [Status],
-                            ISNULL(CONVERT(VARCHAR, f.start_date, 120), 'Unassigned') AS [Started At],
-                            (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name) AS [Total Rows],
-                            (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '') AS [Error Rows]
-                        FROM dbo.H_file_list f
-                        ORDER BY f.insert_date DESC", con);
+                    cmdFiles = new SqlCommand(selectCols + " ORDER BY f.insert_date DESC", con);
                 }
                 else if (targetUser == "UNASSIGNED" || targetUser == "NONE" || string.IsNullOrEmpty(targetUser))
                 {
-                    cmdFiles = new SqlCommand(@"
-                        SELECT 
-                            f.file_name AS [File Name],
-                            ISNULL(f.pap_code, '') AS [Paper Code],
-                            ISNULL(f.exm_code, '201') AS [Exam Code],
-                            ISNULL(f.exm_year, '2026') AS [Exam Year],
-                            ISNULL(f.solver_name, 'UNASSIGNED') AS [Assigned Solver],
-                            ISNULL(f.solve_status, 'PENDING') AS [Status],
-                            ISNULL(CONVERT(VARCHAR, f.start_date, 120), 'Unassigned') AS [Started At],
-                            (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name) AS [Total Rows],
-                            (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '') AS [Error Rows]
-                        FROM dbo.H_file_list f
+                    cmdFiles = new SqlCommand(selectCols + @"
                         WHERE f.solver_name IS NULL 
                            OR LTRIM(RTRIM(f.solver_name)) = '' 
                            OR f.solver_name = 'NONE' 
@@ -227,18 +227,7 @@ namespace NU_Solver
                 }
                 else
                 {
-                    cmdFiles = new SqlCommand(@"
-                        SELECT 
-                            f.file_name AS [File Name],
-                            ISNULL(f.pap_code, '') AS [Paper Code],
-                            ISNULL(f.exm_code, '201') AS [Exam Code],
-                            ISNULL(f.exm_year, '2026') AS [Exam Year],
-                            ISNULL(f.solver_name, 'UNASSIGNED') AS [Assigned Solver],
-                            ISNULL(f.solve_status, 'PENDING') AS [Status],
-                            ISNULL(CONVERT(VARCHAR, f.start_date, 120), 'Not Started') AS [Started At],
-                            (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name) AS [Total Rows],
-                            (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '') AS [Error Rows]
-                        FROM dbo.H_file_list f
+                    cmdFiles = new SqlCommand(selectCols + @"
                         WHERE f.solver_name = @targetUser
                         ORDER BY f.insert_date DESC", con);
                     cmdFiles.Parameters.AddWithValue("@targetUser", targetUser);
@@ -299,6 +288,16 @@ namespace NU_Solver
                 cmdSolving.Parameters.AddWithValue("@file", selectedFile);
                 cmdSolving.ExecuteNonQuery();
 
+                try
+                {
+                    SqlCommand cmdMcq = new SqlCommand(
+                        "UPDATE dbo.htemp_mcq_format SET solver = @solver WHERE filename = @file", con);
+                    cmdMcq.Parameters.AddWithValue("@solver", selectedSolver);
+                    cmdMcq.Parameters.AddWithValue("@file", selectedFile);
+                    cmdMcq.ExecuteNonQuery();
+                }
+                catch { }
+
                 con.Close();
                 con.Dispose();
 
@@ -337,6 +336,15 @@ namespace NU_Solver
                 cmdSolving.Parameters.AddWithValue("@file", selectedFile);
                 cmdSolving.ExecuteNonQuery();
 
+                try
+                {
+                    SqlCommand cmdMcq = new SqlCommand(
+                        "UPDATE dbo.htemp_mcq_format SET solver = NULL WHERE filename = @file", con);
+                    cmdMcq.Parameters.AddWithValue("@file", selectedFile);
+                    cmdMcq.ExecuteNonQuery();
+                }
+                catch { }
+
                 con.Close();
                 con.Dispose();
 
@@ -372,6 +380,14 @@ namespace NU_Solver
                     cmdSolving.Parameters.AddWithValue("@file", selectedFile);
                     cmdSolving.ExecuteNonQuery();
 
+                    try
+                    {
+                        SqlCommand cmdMcq = new SqlCommand("DELETE FROM dbo.htemp_mcq_format WHERE filename = @file", con);
+                        cmdMcq.Parameters.AddWithValue("@file", selectedFile);
+                        cmdMcq.ExecuteNonQuery();
+                    }
+                    catch { }
+
                     SqlCommand cmdFileList = new SqlCommand("DELETE FROM dbo.H_file_list WHERE file_name = @file", con);
                     cmdFileList.Parameters.AddWithValue("@file", selectedFile);
                     cmdFileList.ExecuteNonQuery();
@@ -386,6 +402,56 @@ namespace NU_Solver
                 {
                     MessageBox.Show("Error deleting file:\n" + ex.Message);
                 }
+            }
+        }
+
+        private void dgvUnsolvedFiles_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex >= 0)
+            {
+                OpenSelectedFileSolvePanel();
+            }
+        }
+
+        private void btnOpenSolve_Click(object sender, EventArgs e)
+        {
+            OpenSelectedFileSolvePanel();
+        }
+
+        private void OpenSelectedFileSolvePanel()
+        {
+            if (dgvUnsolvedFiles.CurrentRow == null)
+            {
+                MessageBox.Show("Please select a file from the list to open the Solve Panel.", "No File Selected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string selectedFile = dgvUnsolvedFiles.CurrentRow.Cells["File Name"].Value != null
+                ? dgvUnsolvedFiles.CurrentRow.Cells["File Name"].Value.ToString().Trim()
+                : "";
+            if (string.IsNullOrEmpty(selectedFile)) return;
+
+            string fileType = (dgvUnsolvedFiles.Columns.Contains("Type") && dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value != null)
+                ? dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value.ToString().Trim()
+                : "";
+
+            bool isMcq = string.Equals(fileType, "MCQ", StringComparison.OrdinalIgnoreCase) || McqManager.IsMcqFile(selectedFile);
+            string solverName = string.IsNullOrEmpty(username) ? "admin" : username;
+
+            if (isMcq)
+            {
+                McqSolveForm mcqFrm = new McqSolveForm(selectedFile, solverName, this);
+                this.Hide();
+                mcqFrm.Show();
+            }
+            else
+            {
+                string papCode = (dgvUnsolvedFiles.Columns.Contains("Paper Code") && dgvUnsolvedFiles.CurrentRow.Cells["Paper Code"].Value != null)
+                    ? dgvUnsolvedFiles.CurrentRow.Cells["Paper Code"].Value.ToString().Trim()
+                    : (selectedFile.Length >= 6 ? selectedFile.Substring(0, 6) : selectedFile);
+                H_solve hFrm = new H_solve(selectedFile, solverName, papCode, this, false);
+                this.Hide();
+                hFrm.Show();
             }
         }
 
@@ -465,7 +531,9 @@ namespace NU_Solver
                     if (sfd.ShowDialog() == DialogResult.OK)
                     {
                         Cursor.Current = Cursors.WaitCursor;
-                        int count = Database.ExportHSolvingToExcel(sfd.FileName, filterFileName);
+                        int count = (!string.IsNullOrEmpty(filterFileName) && McqManager.IsMcqFile(filterFileName))
+                            ? McqManager.ExportMcqToExcel(sfd.FileName, filterFileName)
+                            : Database.ExportHSolvingToExcel(sfd.FileName, filterFileName);
                         Cursor.Current = Cursors.Default;
 
                         string scopeText = !string.IsNullOrEmpty(filterFileName) ? "file '" + filterFileName + "'" : "Total H_solving (" + count + " rows)";

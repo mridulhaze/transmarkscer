@@ -605,7 +605,8 @@ WHERE bhexcode IS NOT NULL OR bdexcode IS NOT NULL";
                         [corrected_rows] int NULL,
                         [master_file] varchar(255) NULL,
                         [exm_code] varchar(6) NULL,
-                        [exm_year] varchar(4) NULL
+                        [exm_year] varchar(4) NULL,
+                        [file_type] varchar(20) NULL
                     )"
                 },
                 {
@@ -739,6 +740,77 @@ WHERE bhexcode IS NOT NULL OR bdexcode IS NOT NULL";
                         [mca19] nvarchar(255) NULL,
                         [mca20] nvarchar(255) NULL,
                         [mark] nvarchar(255) NULL
+                    )"
+                },
+                {
+                    "htemp_mcq_format",
+                    @"CREATE TABLE [dbo].[htemp_mcq_format] (
+                        [id] bigint NOT NULL IDENTITY(1,1) PRIMARY KEY,
+                        [sl] varchar(10) NULL,
+                        [filename] varchar(255) NULL,
+                        [col_code] varchar(255) NULL,
+                        [roll_no] varchar(50) NULL,
+                        [reg_no] varchar(255) NULL,
+                        [year] varchar(255) NULL,
+                        [semester] varchar(255) NULL,
+                        [exm_year] varchar(255) NULL,
+                        [course_code] varchar(255) NULL,
+                        [mca1] varchar(255) NULL,
+                        [mca2] varchar(255) NULL,
+                        [mca3] varchar(255) NULL,
+                        [mca4] varchar(255) NULL,
+                        [mca5] varchar(255) NULL,
+                        [mca6] varchar(255) NULL,
+                        [mca7] varchar(255) NULL,
+                        [mca8] varchar(255) NULL,
+                        [mca9] varchar(255) NULL,
+                        [mca10] varchar(255) NULL,
+                        [mca11] varchar(255) NULL,
+                        [mca12] varchar(255) NULL,
+                        [mca13] varchar(255) NULL,
+                        [mca14] varchar(255) NULL,
+                        [mca15] varchar(255) NULL,
+                        [mca16] varchar(255) NULL,
+                        [mca17] varchar(255) NULL,
+                        [mca18] varchar(255) NULL,
+                        [mca19] varchar(255) NULL,
+                        [mca20] varchar(255) NULL,
+                        [mark] int NULL,
+                        [scanned_row] varchar(160) NULL,
+                        [err_dscr] varchar(255) NULL,
+                        [solver] varchar(50) NULL,
+                        [updates] varchar(1024) NULL,
+                        [last_update] datetime NULL
+                    )"
+                },
+                {
+                    "htemp_mcq_ans",
+                    @"CREATE TABLE [dbo].[htemp_mcq_ans] (
+                        [course_code] varchar(255) NOT NULL,
+                        [SEMESTER] varchar(255) NULL,
+                        [exam_year] varchar(255) NOT NULL,
+                        [mca1] varchar(255) NULL,
+                        [mca2] varchar(255) NULL,
+                        [mca3] varchar(255) NULL,
+                        [mca4] varchar(255) NULL,
+                        [mca5] varchar(255) NULL,
+                        [mca6] varchar(255) NULL,
+                        [mca7] varchar(255) NULL,
+                        [mca8] varchar(255) NULL,
+                        [mca9] varchar(255) NULL,
+                        [mca10] varchar(255) NULL,
+                        [mca11] varchar(255) NULL,
+                        [mca12] varchar(255) NULL,
+                        [mca13] varchar(255) NULL,
+                        [mca14] varchar(255) NULL,
+                        [mca15] varchar(255) NULL,
+                        [mca16] varchar(255) NULL,
+                        [mca17] varchar(255) NULL,
+                        [mca18] varchar(255) NULL,
+                        [mca19] varchar(255) NULL,
+                        [mca20] varchar(255) NULL,
+                        [mark] int NULL,
+                        CONSTRAINT [PK_htemp_mcq_ans] PRIMARY KEY ([course_code], [exam_year])
                     )"
                 },
                 {

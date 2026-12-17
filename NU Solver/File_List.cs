@@ -101,14 +101,23 @@ namespace NU_Solver
                 SqlConnection con = Database.GetConnectionObj();
                 if (con == null) throw new Exception("Can't create and open a connection");
 
+                try { McqManager.EnsureMcqSchema(con); } catch { }
+
                 string query = string.Format(@"
                     SELECT 
                         f.file_name AS [File Name],
+                        ISNULL(f.file_type, 'H_TYPE') AS [Type],
                         ISNULL(f.pap_code, '') AS [Paper Code],
                         ISNULL(f.exm_code, '201') AS [Exam Code],
                         ISNULL(f.exm_year, '2026') AS [Exam Year],
-                        (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name) AS [Total Rows],
-                        (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '') AS [Remaining Errors],
+                        CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
+                             THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name)
+                             ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name)
+                        END AS [Total Rows],
+                        CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
+                             THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name AND ISNULL(m.err_dscr, '') <> '')
+                             ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '')
+                        END AS [Remaining Errors],
                         CASE 
                             WHEN f.solve_status = 'SOLVED' THEN 'SOLVED (' + ISNULL(f.solver_name, '') + ')'
                             WHEN f.solve_status = 'solving' AND f.solver_name <> '{0}' THEN 'SOLVING (' + ISNULL(f.solver_name, '') + ')'
@@ -180,6 +189,14 @@ namespace NU_Solver
                 dgvFiles.Columns["File Name"].FillWeight = 26;
                 dgvFiles.Columns["File Name"].MinimumWidth = 160;
                 dgvFiles.Columns["File Name"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
+            }
+
+            if (dgvFiles.Columns["Type"] != null)
+            {
+                dgvFiles.Columns["Type"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                dgvFiles.Columns["Type"].FillWeight = 9;
+                dgvFiles.Columns["Type"].MinimumWidth = 72;
+                dgvFiles.Columns["Type"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             }
 
             if (dgvFiles.Columns["Paper Code"] != null)
@@ -328,9 +345,18 @@ namespace NU_Solver
         {
             if (getAccess(filename))
             {
-                H_solve slw = new H_solve(filename, username, getSub(filename), this, false);
-                this.Hide();
-                slw.Show();
+                if (McqManager.IsMcqFile(filename))
+                {
+                    McqSolveForm mcqSlw = new McqSolveForm(filename, username, this);
+                    this.Hide();
+                    mcqSlw.Show();
+                }
+                else
+                {
+                    H_solve slw = new H_solve(filename, username, getSub(filename), this, false);
+                    this.Hide();
+                    slw.Show();
+                }
             }
             else
             {

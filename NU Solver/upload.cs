@@ -53,6 +53,24 @@ namespace NU_Solver
             this.callerForm = caller;
         }
 
+        private void rbFormat_CheckedChanged(object sender, EventArgs e)
+        {
+            if (rbMcqSolving != null && rbMcqSolving.Checked)
+            {
+                lblExmCode.Text = "Semester:";
+                if (tbExmCode.Text.Trim() == "201") tbExmCode.Text = "5";
+                label1.Text = "MCQ Solving: Select folder with scanned MCQ .txt files (OMR 20-Q format).";
+                button1.Text = "🚀 Start MCQ Upload & Solve";
+            }
+            else
+            {
+                lblExmCode.Text = "Exam Code:";
+                if (tbExmCode.Text.Trim() == "5" || tbExmCode.Text.Trim() == "1") tbExmCode.Text = "201";
+                label1.Text = "Specify Exam Code & Year, select folder, and start background upload.";
+                button1.Text = "🚀 Start Upload";
+            }
+        }
+
         private void upload_Click(object sender, EventArgs e)
         {
             if (bgwUploader.IsBusy)
@@ -104,7 +122,8 @@ namespace NU_Solver
             lblProgressPct.Text = "0% (Starting upload...)";
 
             string formatMode = "AUTO";
-            if (rbEB6.Checked) formatMode = "EB6";
+            if (rbMcqSolving != null && rbMcqSolving.Checked) formatMode = "MCQ";
+            else if (rbEB6.Checked) formatMode = "EB6";
             else if (rbEB5.Checked) formatMode = "EB5";
 
             bgwUploader.RunWorkerAsync(new UploadTaskArgs
@@ -221,6 +240,8 @@ namespace NU_Solver
                                 ALTER TABLE dbo.H_solving ALTER COLUMN exm_year varchar(10) NULL;
                         ", conSchema);
                         cmdSchema.ExecuteNonQuery();
+
+                        McqManager.EnsureMcqSchema(conSchema);
                     }
                 }
             }
@@ -240,7 +261,7 @@ namespace NU_Solver
                 if ((fi.Attributes & FileAttributes.Hidden) != 0 || (fi.Attributes & FileAttributes.System) != 0)
                     continue;
                 string ext = fi.Extension.ToLower();
-                if (ext == ".png" || ext == ".jpg" || ext == ".exe" || ext == ".dll" || ext == ".zip" || ext == ".rar" || ext == ".pdf")
+                if (ext == ".png" || ext == ".jpg" || ext == ".exe" || ext == ".dll" || ext == ".zip" || ext == ".rar" || ext == ".pdf" || ext == ".sql" || ext == ".xls" || ext == ".xlsx" || ext == ".csv")
                     continue;
                 if (fi.Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) || fi.Name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -257,7 +278,7 @@ namespace NU_Solver
                     Percent = 100,
                     Detail = "0 scan files found."
                 });
-                e.Result = new UploadResultSummary { TotalFiles = 0, SuccessFiles = 0, ErrorFiles = 0, TotalRows = 0 };
+                e.Result = new UploadResultSummary { TotalFiles = 0, SuccessFiles = 0, ErrorFiles = 0, TotalRows = 0, FormatMode = formatMode };
                 return;
             }
 
@@ -265,6 +286,88 @@ namespace NU_Solver
             int successfulFilesCount = 0;
             int failedFilesCount = 0;
             List<string> failedFileNames = new List<string>();
+            List<string> uploadedFileNames = new List<string>();
+
+            if (formatMode == "MCQ")
+            {
+                for (int fIndex = 0; fIndex < totalFiles; fIndex++)
+                {
+                    if (bgwUploader.CancellationPending || isStopped)
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+
+                    while (isPaused && !isStopped && !bgwUploader.CancellationPending)
+                    {
+                        System.Threading.Thread.Sleep(200);
+                    }
+
+                    if (bgwUploader.CancellationPending || isStopped)
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+
+                    FileInfo file = files[fIndex];
+                    string filename = file.Name;
+                    string fullpath = file.FullName;
+
+                    int fileStartPercent = (int)(((double)fIndex / totalFiles) * 100);
+                    bgwUploader.ReportProgress(fileStartPercent, new UploadState
+                    {
+                        Message = string.Format("Uploading MCQ file {0}/{1}: {2}...", fIndex + 1, totalFiles, filename),
+                        Log = string.Format("⏳ [MCQ {0}/{1}] Parsing & uploading {2}...", fIndex + 1, totalFiles, filename),
+                        Percent = fileStartPercent,
+                        Detail = string.Format("{0}% ({1}/{2} MCQ files | Sem: {3}, Year: {4})", fileStartPercent, fIndex + 1, totalFiles, exmCode, exmYear)
+                    });
+
+                    try
+                    {
+                        int rowsInserted;
+                        int errCount;
+                        string majCourse;
+                        McqManager.UploadMcqFile(fullpath, filename, exmYear, exmCode, out rowsInserted, out errCount, out majCourse);
+
+                        totalRowsInsertedAllFiles += rowsInserted;
+                        successfulFilesCount++;
+                        uploadedFileNames.Add(filename.Length > 30 ? filename.Substring(0, 30) : filename);
+
+                        int overallPercent = (int)(((double)(fIndex + 1) / totalFiles) * 100);
+                        bgwUploader.ReportProgress(overallPercent, new UploadState
+                        {
+                            Message = string.Format("✅ Uploaded [MCQ] {0}/{1}: {2}", fIndex + 1, totalFiles, filename),
+                            Log = string.Format("✅ [MCQ] {0} (Course: {1}) - {2} rows uploaded ({3} error rows detected).", filename, majCourse, rowsInserted, errCount),
+                            Percent = overallPercent,
+                            Detail = string.Format("{0}% ({1}/{2} MCQ files complete | Total rows: {3})", overallPercent, fIndex + 1, totalFiles, totalRowsInsertedAllFiles)
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        failedFilesCount++;
+                        failedFileNames.Add(filename);
+                        bgwUploader.ReportProgress(fileStartPercent, new UploadState
+                        {
+                            Message = "❌ Error uploading MCQ file " + filename,
+                            Log = "❌ Error uploading " + filename + ": " + ex.Message,
+                            Percent = fileStartPercent,
+                            Detail = "Error on " + filename
+                        });
+                    }
+                }
+
+                e.Result = new UploadResultSummary
+                {
+                    TotalFiles = totalFiles,
+                    SuccessFiles = successfulFilesCount,
+                    ErrorFiles = failedFilesCount,
+                    TotalRows = totalRowsInsertedAllFiles,
+                    FailedFileNames = failedFileNames,
+                    UploadedFileNames = uploadedFileNames,
+                    FormatMode = "MCQ"
+                };
+                return;
+            }
 
             for (int fIndex = 0; fIndex < totalFiles; fIndex++)
             {
@@ -741,25 +844,59 @@ namespace NU_Solver
 
                 if (errorFiles == 0 && successFiles > 0)
                 {
-                    DialogResult dialogResult = MessageBox.Show(
-                        this,
-                        string.Format("All {0} scanner files uploaded successfully ({1:N0} total rows)!\n\n" +
-                        "• Click 'Yes' to proceed to Solving Workspace (Login).\n" +
-                        "• Click 'No' to return to Uploader Dashboard.", successFiles, totalRows),
-                        "Upload Complete",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Information);
-
-                    if (dialogResult == DialogResult.Yes)
+                    if (summary != null && summary.FormatMode == "MCQ" && summary.UploadedFileNames.Count > 0)
                     {
-                        login upload_frm = new login();
-                        upload_frm.Show();
-                        this.Hide();
+                        DialogResult dialogResult = MessageBox.Show(
+                            this,
+                            string.Format("All {0} MCQ scanner files uploaded successfully ({1:N0} total rows) into [dbo].[htemp_mcq_format]!\n\n" +
+                            "• Click 'Yes' to open the MCQ Solve Panel now.\n" +
+                            "• Click 'No' to return to Uploader Dashboard.", successFiles, totalRows),
+                            "MCQ Upload Complete",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Information);
+
+                        if (dialogResult == DialogResult.Yes)
+                        {
+                            string solverName = "admin";
+                            UploaderDashboard dash = callerForm as UploaderDashboard;
+                            if (dash != null && !string.IsNullOrEmpty(dash.username))
+                            {
+                                solverName = dash.username;
+                            }
+                            Form targetCaller = callerForm;
+                            callerForm = null;
+                            McqSolveForm solveFrm = new McqSolveForm(summary.UploadedFileNames[0], solverName, targetCaller);
+                            solveFrm.Show();
+                            this.Close();
+                        }
+                        else
+                        {
+                            if (callerForm != null) callerForm.Show();
+                            this.Close();
+                        }
                     }
                     else
                     {
-                        if (callerForm != null) callerForm.Show();
-                        this.Close();
+                        DialogResult dialogResult = MessageBox.Show(
+                            this,
+                            string.Format("All {0} scanner files uploaded successfully ({1:N0} total rows)!\n\n" +
+                            "• Click 'Yes' to proceed to Solving Workspace (Login).\n" +
+                            "• Click 'No' to return to Uploader Dashboard.", successFiles, totalRows),
+                            "Upload Complete",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Information);
+
+                        if (dialogResult == DialogResult.Yes)
+                        {
+                            login upload_frm = new login();
+                            upload_frm.Show();
+                            this.Hide();
+                        }
+                        else
+                        {
+                            if (callerForm != null) callerForm.Show();
+                            this.Close();
+                        }
                     }
                 }
                 else if (successFiles > 0 && errorFiles > 0)
@@ -811,11 +948,15 @@ namespace NU_Solver
         public int SuccessFiles { get; set; }
         public int ErrorFiles { get; set; }
         public int TotalRows { get; set; }
+        public string FormatMode { get; set; }
         public List<string> FailedFileNames { get; set; }
+        public List<string> UploadedFileNames { get; set; }
 
         public UploadResultSummary()
         {
+            FormatMode = "AUTO";
             FailedFileNames = new List<string>();
+            UploadedFileNames = new List<string>();
         }
     }
 }

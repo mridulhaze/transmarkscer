@@ -41,6 +41,7 @@ namespace NU_Solver
             this.btnAssignSolver = new System.Windows.Forms.Button();
             this.btnUnassignFile = new System.Windows.Forms.Button();
             this.btnDeleteFile = new System.Windows.Forms.Button();
+            this.btnOpenSolve = new System.Windows.Forms.Button();
             this.pnlBottomBar = new System.Windows.Forms.Panel();
             this.btnOpenUpload = new System.Windows.Forms.Button();
             this.btnRefresh = new System.Windows.Forms.Button();
@@ -272,6 +273,7 @@ namespace NU_Solver
             // 
             // pnlFileActions
             // 
+            this.pnlFileActions.Controls.Add(this.btnOpenSolve);
             this.pnlFileActions.Controls.Add(this.btnDeleteFile);
             this.pnlFileActions.Controls.Add(this.btnUnassignFile);
             this.pnlFileActions.Controls.Add(this.btnAssignSolver);
@@ -300,15 +302,15 @@ namespace NU_Solver
             this.cmbAssignSolver.FormattingEnabled = true;
             this.cmbAssignSolver.Location = new System.Drawing.Point(52, 11);
             this.cmbAssignSolver.Name = "cmbAssignSolver";
-            this.cmbAssignSolver.Size = new System.Drawing.Size(140, 23);
+            this.cmbAssignSolver.Size = new System.Drawing.Size(122, 23);
             this.cmbAssignSolver.TabIndex = 1;
             // 
             // btnAssignSolver
             // 
             this.btnAssignSolver.Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold);
-            this.btnAssignSolver.Location = new System.Drawing.Point(196, 9);
+            this.btnAssignSolver.Location = new System.Drawing.Point(178, 9);
             this.btnAssignSolver.Name = "btnAssignSolver";
-            this.btnAssignSolver.Size = new System.Drawing.Size(100, 28);
+            this.btnAssignSolver.Size = new System.Drawing.Size(86, 28);
             this.btnAssignSolver.TabIndex = 2;
             this.btnAssignSolver.Text = "👤 Assign";
             this.btnAssignSolver.UseVisualStyleBackColor = true;
@@ -317,9 +319,9 @@ namespace NU_Solver
             // btnUnassignFile
             // 
             this.btnUnassignFile.Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold);
-            this.btnUnassignFile.Location = new System.Drawing.Point(300, 9);
+            this.btnUnassignFile.Location = new System.Drawing.Point(268, 9);
             this.btnUnassignFile.Name = "btnUnassignFile";
-            this.btnUnassignFile.Size = new System.Drawing.Size(100, 28);
+            this.btnUnassignFile.Size = new System.Drawing.Size(90, 28);
             this.btnUnassignFile.TabIndex = 3;
             this.btnUnassignFile.Text = "🔓 Unassign";
             this.btnUnassignFile.UseVisualStyleBackColor = true;
@@ -330,13 +332,26 @@ namespace NU_Solver
             this.btnDeleteFile.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(220)))), ((int)(((byte)(38)))), ((int)(((byte)(38)))));
             this.btnDeleteFile.Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold);
             this.btnDeleteFile.ForeColor = System.Drawing.Color.White;
-            this.btnDeleteFile.Location = new System.Drawing.Point(404, 9);
+            this.btnDeleteFile.Location = new System.Drawing.Point(362, 9);
             this.btnDeleteFile.Name = "btnDeleteFile";
-            this.btnDeleteFile.Size = new System.Drawing.Size(95, 28);
+            this.btnDeleteFile.Size = new System.Drawing.Size(82, 28);
             this.btnDeleteFile.TabIndex = 4;
             this.btnDeleteFile.Text = "🗑 Delete";
             this.btnDeleteFile.UseVisualStyleBackColor = true;
             this.btnDeleteFile.Click += new System.EventHandler(this.btnDeleteFile_Click);
+            // 
+            // btnOpenSolve
+            // 
+            this.btnOpenSolve.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(16)))), ((int)(((byte)(149)))), ((int)(((byte)(93)))));
+            this.btnOpenSolve.Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold);
+            this.btnOpenSolve.ForeColor = System.Drawing.Color.White;
+            this.btnOpenSolve.Location = new System.Drawing.Point(448, 9);
+            this.btnOpenSolve.Name = "btnOpenSolve";
+            this.btnOpenSolve.Size = new System.Drawing.Size(96, 28);
+            this.btnOpenSolve.TabIndex = 5;
+            this.btnOpenSolve.Text = "📝 Solve";
+            this.btnOpenSolve.UseVisualStyleBackColor = true;
+            this.btnOpenSolve.Click += new System.EventHandler(this.btnOpenSolve_Click);
             // 
             // pnlBottomBar
             // 
@@ -525,5 +540,6 @@ namespace NU_Solver
         private System.Windows.Forms.Button btnAssignSolver;
         private System.Windows.Forms.Button btnUnassignFile;
         private System.Windows.Forms.Button btnDeleteFile;
+        private System.Windows.Forms.Button btnOpenSolve;
     }
 }
