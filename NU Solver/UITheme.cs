@@ -429,6 +429,7 @@ namespace NU_Solver
 
         private void Button_MouseEnter(object sender, EventArgs e)
         {
+            if (button == null || button.IsDisposed || !button.IsHandleCreated) return;
             targetProgress = 1f;
             if (!animTimer.Enabled) animTimer.Start();
 
@@ -441,6 +442,7 @@ namespace NU_Solver
 
         private void Button_MouseLeave(object sender, EventArgs e)
         {
+            if (button == null || button.IsDisposed || !button.IsHandleCreated) return;
             targetProgress = 0f;
             if (!animTimer.Enabled) animTimer.Start();
 
@@ -453,6 +455,7 @@ namespace NU_Solver
 
         private void Button_MouseDown(object sender, MouseEventArgs e)
         {
+            if (button == null || button.IsDisposed || !button.IsHandleCreated) return;
             if (e.Button == MouseButtons.Left)
             {
                 isPressed = true;
@@ -473,28 +476,39 @@ namespace NU_Solver
             if (isPressed)
             {
                 isPressed = false;
-                if (button.Dock == DockStyle.None && !(button.Parent is TableLayoutPanel))
+                if (button == null || button.IsDisposed || !button.IsHandleCreated) return;
+                try
                 {
-                    button.Location = new Point(button.Location.X, button.Location.Y - 2);
-                }
-                else
-                {
-                    button.Padding = new Padding(0, 0, 0, 0);
-                }
+                    if (button.Dock == DockStyle.None && !(button.Parent is TableLayoutPanel))
+                    {
+                        button.Location = new Point(button.Location.X, button.Location.Y - 2);
+                    }
+                    else
+                    {
+                        button.Padding = new Padding(0, 0, 0, 0);
+                    }
 
-                if (button.ClientRectangle.Contains(button.PointToClient(Cursor.Position)))
-                {
-                    button.BackColor = style.HoverBack;
+                    if (button.IsDisposed || !button.IsHandleCreated) return;
+                    if (button.ClientRectangle.Contains(button.PointToClient(Cursor.Position)))
+                    {
+                        button.BackColor = style.HoverBack;
+                    }
+                    else
+                    {
+                        button.BackColor = style.NormalBack;
+                    }
                 }
-                else
-                {
-                    button.BackColor = style.NormalBack;
-                }
+                catch (ObjectDisposedException) { }
             }
         }
 
         private void AnimTimer_Tick(object sender, EventArgs e)
         {
+            if (button == null || button.IsDisposed || !button.IsHandleCreated)
+            {
+                animTimer.Stop();
+                return;
+            }
             if (isPressed) return;
 
             float diff = targetProgress - currentProgress;

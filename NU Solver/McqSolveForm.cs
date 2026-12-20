@@ -39,6 +39,7 @@ namespace NU_Solver
         private ComboBox cmbFilterMode;
         private Button btnNextError;
         private Button btnAnswerKey;
+        private Button btnAddCourseAns;
         private Button btnCalcMarks;
         private Button btnSyncMcq;
         private Button btnExportExcel;
@@ -118,9 +119,9 @@ namespace NU_Solver
             {
                 Name = "pnlMcqToolbar",
                 Dock = DockStyle.Top,
-                Height = 46,
+                Height = 48,
                 BackColor = Color.White,
-                Padding = new Padding(8, 6, 8, 6)
+                Padding = new Padding(6, 6, 6, 6)
             };
             pnlToolbar.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = UITheme.BorderColor });
 
@@ -129,7 +130,7 @@ namespace NU_Solver
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = false,
-                AutoScroll = true,
+                AutoScroll = false,
                 BackColor = Color.Transparent
             };
 
@@ -138,15 +139,15 @@ namespace NU_Solver
                 Text = "File:",
                 AutoSize = true,
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                Margin = new Padding(4, 8, 2, 0)
+                Margin = new Padding(2, 8, 2, 0)
             };
 
             cmbFileSelector = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Font = new Font("Segoe UI", 9f),
-                Width = 155,
-                Margin = new Padding(2, 5, 8, 0)
+                Width = 132,
+                Margin = new Padding(2, 5, 6, 0)
             };
             cmbFileSelector.SelectedIndexChanged += CmbFileSelector_SelectedIndexChanged;
 
@@ -162,41 +163,44 @@ namespace NU_Solver
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Font = new Font("Segoe UI", 9f),
-                Width = 135,
-                Margin = new Padding(2, 5, 8, 0)
+                Width = 108,
+                Margin = new Padding(2, 5, 6, 0)
             };
             cmbFilterMode.Items.AddRange(new object[] { "All Rows", "Errors Only", "Multi-Mark (*) Only" });
             cmbFilterMode.SelectedIndex = 0;
             cmbFilterMode.SelectedIndexChanged += CmbFilterMode_SelectedIndexChanged;
 
-            btnNextError = MakeToolbarButton("⏭ Next Error (+)", 122, UITheme.Secondary, Color.White);
+            btnNextError = MakeToolbarButton("Next Error (+)", 108, UITheme.Secondary, Color.White);
             btnNextError.Click += (s, e) => JumpToNextError();
 
-            btnAnswerKey = MakeToolbarButton("🔑 Answer Key", 112, UITheme.Primary, Color.White);
-            btnAnswerKey.Click += BtnAnswerKey_Click;
+            btnAnswerKey = MakeToolbarButton("Answer Key", 96, UITheme.Primary, Color.White);
+            btnAnswerKey.Click += (s, e) => OpenAnswerKeyDialog(false);
 
-            btnCalcMarks = MakeToolbarButton("🧮 Calc Marks", 108, UITheme.PrimaryDark, Color.White);
+            btnAddCourseAns = MakeToolbarButton("+ Add Course Ans", 132, Color.FromArgb(37, 99, 235), Color.White);
+            btnAddCourseAns.Click += (s, e) => OpenAnswerKeyDialog(true);
+
+            btnCalcMarks = MakeToolbarButton("Calc Marks", 92, UITheme.PrimaryDark, Color.White);
             btnCalcMarks.Click += BtnCalcMarks_Click;
 
-            btnSyncMcq = MakeToolbarButton("📤 Sync to mcq", 112, Color.FromArgb(15, 118, 110), Color.White);
+            btnSyncMcq = MakeToolbarButton("Sync to mcq", 102, Color.FromArgb(15, 118, 110), Color.White);
             btnSyncMcq.Click += BtnSyncMcq_Click;
 
-            btnExportExcel = MakeToolbarButton("📥 Export", 88, Color.FromArgb(71, 85, 105), Color.White);
+            btnExportExcel = MakeToolbarButton("Export", 74, Color.FromArgb(71, 85, 105), Color.White);
             btnExportExcel.Click += BtnExportExcel_Click;
 
-            btnFinish = MakeToolbarButton("✅ Finish (/)", 96, Color.FromArgb(22, 163, 74), Color.White);
+            btnFinish = MakeToolbarButton("Finish (/)", 84, Color.FromArgb(22, 163, 74), Color.White);
             btnFinish.Click += (s, e) => FinishFile();
 
-            btnRelease = MakeToolbarButton("🔓 Release", 88, Color.FromArgb(217, 119, 6), Color.White);
+            btnRelease = MakeToolbarButton("Release", 78, Color.FromArgb(217, 119, 6), Color.White);
             btnRelease.Click += (s, e) => ReleaseFile();
 
-            btnBack = MakeToolbarButton("◀ Back", 76, Color.FromArgb(100, 116, 139), Color.White);
-            btnBack.Click += (s, e) => ReturnToCaller();
+            btnBack = MakeToolbarButton("Back", 68, Color.FromArgb(100, 116, 139), Color.White);
+            btnBack.Click += (s, e) => this.BeginInvoke(new Action(ReturnToCaller));
 
             flowTools.Controls.AddRange(new Control[]
             {
                 lblFile, cmbFileSelector, lblFilter, cmbFilterMode,
-                btnNextError, btnAnswerKey, btnCalcMarks, btnSyncMcq,
+                btnNextError, btnAnswerKey, btnAddCourseAns, btnCalcMarks, btnSyncMcq,
                 btnExportExcel, btnFinish, btnRelease, btnBack
             });
             pnlToolbar.Controls.Add(flowTools);
@@ -274,11 +278,10 @@ namespace NU_Solver
                     {
                         McqManager.EnsureMcqSchema(con);
                         string sql = @"
-                            SELECT DISTINCT f.file_name
-                            FROM dbo.H_file_list f
-                            WHERE f.file_type = 'MCQ'
+                            SELECT DISTINCT file_name
+                            FROM dbo.mcq_file_list
                             UNION
-                            SELECT DISTINCT filename FROM dbo.htemp_mcq_format WHERE filename IS NOT NULL
+                            SELECT DISTINCT filename FROM dbo.MCQ_solving WHERE filename IS NOT NULL
                             ORDER BY 1";
                         using (SqlCommand cmd = new SqlCommand(sql, con))
                         using (SqlDataReader rdr = cmd.ExecuteReader())
@@ -352,7 +355,7 @@ namespace NU_Solver
                                ISNULL(mca11, '') AS mca11, ISNULL(mca12, '') AS mca12, ISNULL(mca13, '') AS mca13, ISNULL(mca14, '') AS mca14, ISNULL(mca15, '') AS mca15,
                                ISNULL(mca16, '') AS mca16, ISNULL(mca17, '') AS mca17, ISNULL(mca18, '') AS mca18, ISNULL(mca19, '') AS mca19, ISNULL(mca20, '') AS mca20,
                                mark, ISNULL(semester, '') AS semester, ISNULL(exm_year, '') AS exm_year
-                        FROM dbo.htemp_mcq_format
+                        FROM dbo.MCQ_solving
                         WHERE filename = @fn
                         ORDER BY CASE WHEN ISNUMERIC(sl) = 1 THEN CAST(sl AS INT) ELSE 0 END, id";
 
@@ -622,7 +625,7 @@ namespace NU_Solver
 
                     string auditTag = string.Format("({0}={1} by {2} {3})", colName, rawVal, username, DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
                     string sql = string.Format(
-                        "UPDATE dbo.htemp_mcq_format SET [{0}] = @val, err_dscr = @err, mark = @mk, solver = @solver, last_update = CURRENT_TIMESTAMP, updates = LEFT(@tag + ISNULL(updates, ''), 1024) WHERE id = @id",
+                        "UPDATE dbo.MCQ_solving SET [{0}] = @val, err_dscr = @err, mark = @mk, solver = @solver, last_update = CURRENT_TIMESTAMP, updates = LEFT(@tag + ISNULL(updates, ''), 1024) WHERE id = @id",
                         colName);
 
                     using (SqlCommand cmd = new SqlCommand(sql, con))
@@ -831,7 +834,7 @@ namespace NU_Solver
             MessageBox.Show(msg, "MCQ Error Summary", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        private void BtnAnswerKey_Click(object sender, EventArgs e)
+        private void OpenAnswerKeyDialog(bool addNewCourseMode)
         {
             // Collect distinct valid course codes and exam year from current file
             List<string> courses = new List<string>();
@@ -850,7 +853,7 @@ namespace NU_Solver
                     defaultSem = r["semester"].ToString().Trim();
             }
 
-            using (McqAnswerKeyDialog dlg = new McqAnswerKeyDialog(courses, defaultYear, defaultSem))
+            using (McqAnswerKeyDialog dlg = new McqAnswerKeyDialog(courses, defaultYear, defaultSem, addNewCourseMode))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
@@ -879,12 +882,12 @@ namespace NU_Solver
 
                 if (updated > 0)
                 {
-                    MessageBox.Show(string.Format("Calculated and saved MCQ marks for {0} row(s) using dbo.htemp_mcq_ans.", updated),
+                    MessageBox.Show(string.Format("Calculated and saved MCQ marks for {0} row(s) using dbo.mcq_answer.", updated),
                         "MCQ Marks Calculated", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else if (!silentIfZero)
                 {
-                    MessageBox.Show("No matching Answer Key found in dbo.htemp_mcq_ans for the course(s) in this file.\n\nClick '🔑 Answer Key' first to enter the 20 correct answers.",
+                    MessageBox.Show("No matching Answer Key found in dbo.mcq_answer for the course(s) in this file.\n\nClick '🔑 Answer Key' or '➕ Add Course Ans' first to enter the 20 correct answers.",
                         "No Answer Key Found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
@@ -897,7 +900,7 @@ namespace NU_Solver
         private void BtnSyncMcq_Click(object sender, EventArgs e)
         {
             DialogResult dr = MessageBox.Show(
-                string.Format("Sync solved records for '{0}' from [dbo].[htemp_mcq_format] into [dbo].[mcq]?\n\n(This makes the MCQ marks immediately available for Mtemp OPT -> Update MCQ Marks.)", filename),
+                string.Format("Sync solved records for '{0}' from [dbo].[MCQ_solving] into [dbo].[mcq]?\n\n(This makes the MCQ marks immediately available for Mtemp OPT -> Update MCQ Marks.)", filename),
                 "Sync to dbo.mcq",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -961,7 +964,7 @@ namespace NU_Solver
                 {
                     if (con == null) throw new Exception("Unable to connect to database.");
                     using (SqlCommand cmd = new SqlCommand(
-                        "UPDATE dbo.H_file_list SET solve_status = 'SOLVED', solver_name = @u, end_date = CURRENT_TIMESTAMP WHERE file_name = @fn", con))
+                        "UPDATE dbo.mcq_file_list SET solve_status = 'SOLVED', solver_name = @u, end_date = CURRENT_TIMESTAMP WHERE file_name = @fn", con))
                     {
                         cmd.Parameters.AddWithValue("@u", username);
                         cmd.Parameters.AddWithValue("@fn", filename);
@@ -1015,7 +1018,7 @@ namespace NU_Solver
                 {
                     if (con == null) throw new Exception("Unable to connect to database.");
                     using (SqlCommand cmd = new SqlCommand(
-                        "UPDATE dbo.H_file_list SET solver_name = NULL, solve_status = 'PENDING', start_date = NULL WHERE file_name = @fn", con))
+                        "UPDATE dbo.mcq_file_list SET solver_name = NULL, solve_status = 'PENDING', start_date = NULL WHERE file_name = @fn", con))
                     {
                         cmd.Parameters.AddWithValue("@fn", filename);
                         cmd.ExecuteNonQuery();
@@ -1081,20 +1084,27 @@ namespace NU_Solver
         private TextBox txtQuickPaste;
         private TextBox[] txtQuestions = new TextBox[20];
         private Button btnApplyPaste;
+        private Button btnAddNewCourse;
+        private Label lblKeyStatus;
         private Button btnSave;
         private Button btnCancel;
 
         private Dictionary<string, McqAnswerKey> existingKeys = new Dictionary<string, McqAnswerKey>(StringComparer.OrdinalIgnoreCase);
 
-        public McqAnswerKeyDialog(List<string> courses, string defaultExamYear, string defaultSemester)
+        public McqAnswerKeyDialog(List<string> courses, string defaultExamYear, string defaultSemester, bool startInAddNewMode = false)
         {
             InitializeUi();
-            UITheme.ApplyTheme(this, "MCQ Answer Key Manager (dbo.htemp_mcq_ans)");
+            UITheme.ApplyTheme(this, "MCQ Answer Key Manager (dbo.mcq_answer)");
 
             txtExamYear.Text = string.IsNullOrEmpty(defaultExamYear) ? DateTime.Now.Year.ToString() : defaultExamYear;
             txtSemester.Text = defaultSemester ?? "";
 
             LoadExistingKeys(courses);
+
+            if (startInAddNewMode)
+            {
+                SwitchToAddNewCourseMode();
+            }
         }
 
         private void InitializeUi()
@@ -1191,8 +1201,8 @@ namespace NU_Solver
             btnSave = new Button
             {
                 Text = "💾 Save Key & Recalculate Marks",
-                Location = new Point(280, 322),
-                Size = new Size(215, 36),
+                Location = new Point(250, 322),
+                Size = new Size(245, 36),
                 BackColor = UITheme.Primary,
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
@@ -1201,6 +1211,29 @@ namespace NU_Solver
             };
             btnSave.FlatAppearance.BorderSize = 0;
             btnSave.Click += BtnSave_Click;
+
+            btnAddNewCourse = new Button
+            {
+                Text = "➕ Add Course Code Answer",
+                Location = new Point(20, 322),
+                Size = new Size(215, 36),
+                BackColor = Color.FromArgb(37, 99, 235),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Tag = "CUSTOM_STYLE"
+            };
+            btnAddNewCourse.FlatAppearance.BorderSize = 0;
+            btnAddNewCourse.Click += (s, e) => SwitchToAddNewCourseMode();
+
+            lblKeyStatus = new Label
+            {
+                Text = "",
+                Location = new Point(20, 364),
+                Size = new Size(575, 18),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
+                ForeColor = UITheme.TextSecondary
+            };
 
             btnCancel = new Button
             {
@@ -1211,10 +1244,12 @@ namespace NU_Solver
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
             };
 
+            this.Size = new Size(640, 435);
+
             this.Controls.AddRange(new Control[]
             {
                 lblCrs, cmbCourseCode, lblYr, txtExamYear, lblSem, txtSemester, lblMk, txtMaxMark,
-                lblQuick, txtQuickPaste, btnApplyPaste, gbGrid, btnSave, btnCancel
+                lblQuick, txtQuickPaste, btnApplyPaste, gbGrid, btnAddNewCourse, btnSave, btnCancel, lblKeyStatus
             });
             this.CancelButton = btnCancel;
         }
@@ -1253,6 +1288,40 @@ namespace NU_Solver
             {
                 cmbCourseCode.SelectedIndex = 0;
             }
+            UpdateKeyStatusLabel();
+        }
+
+        private void SwitchToAddNewCourseMode()
+        {
+            cmbCourseCode.SelectedIndex = -1;
+            cmbCourseCode.Text = "";
+            txtQuickPaste.Text = "";
+            for (int i = 0; i < 20; i++)
+            {
+                txtQuestions[i].Text = "";
+            }
+            txtMaxMark.Text = "20";
+            if (lblKeyStatus != null)
+            {
+                lblKeyStatus.Text = "Add New Course Mode: Enter a 6-digit Course Code, paste or fill Q1-Q20 answers, and click Save.";
+                lblKeyStatus.ForeColor = Color.FromArgb(37, 99, 235);
+            }
+            cmbCourseCode.Focus();
+        }
+
+        private void UpdateKeyStatusLabel()
+        {
+            if (lblKeyStatus == null) return;
+            int savedCount = 0;
+            HashSet<string> uniqueCourses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in existingKeys)
+            {
+                if (!string.IsNullOrEmpty(kv.Value.CourseCode))
+                    uniqueCourses.Add(kv.Value.CourseCode + "|" + kv.Value.ExamYear);
+            }
+            savedCount = uniqueCourses.Count;
+            lblKeyStatus.Text = string.Format("{0} course answer key(s) saved in dbo.mcq_answer.", savedCount);
+            lblKeyStatus.ForeColor = UITheme.TextSecondary;
         }
 
         private void PopulateKeyForCurrentCourse()

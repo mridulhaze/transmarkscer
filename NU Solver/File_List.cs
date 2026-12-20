@@ -104,32 +104,61 @@ namespace NU_Solver
                 try { McqManager.EnsureMcqSchema(con); } catch { }
 
                 string query = string.Format(@"
-                    SELECT 
-                        f.file_name AS [File Name],
-                        ISNULL(f.file_type, 'H_TYPE') AS [Type],
-                        ISNULL(f.pap_code, '') AS [Paper Code],
-                        ISNULL(f.exm_code, '201') AS [Exam Code],
-                        ISNULL(f.exm_year, '2026') AS [Exam Year],
-                        CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
-                             THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name)
-                             ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name)
-                        END AS [Total Rows],
-                        CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
-                             THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name AND ISNULL(m.err_dscr, '') <> '')
-                             ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '')
-                        END AS [Remaining Errors],
-                        CASE 
-                            WHEN f.solve_status = 'SOLVED' THEN 'SOLVED (' + ISNULL(f.solver_name, '') + ')'
-                            WHEN f.solve_status = 'solving' AND f.solver_name <> '{0}' THEN 'SOLVING (' + ISNULL(f.solver_name, '') + ')'
-                            WHEN f.solve_status = 'solving' AND f.solver_name = '{0}' THEN 'MY WORK IN PROGRESS'
-                            ELSE 'UNASSIGNED (AVAILABLE)'
-                        END AS [Status / Solver]
-                    FROM dbo.H_file_list f
-                    ORDER BY f.insert_date DESC", username);
+                    SELECT * FROM (
+                        SELECT 
+                            f.file_name AS [File Name],
+                            'H_TYPE' AS [Type],
+                            ISNULL(f.pap_code, '') AS [Paper Code],
+                            ISNULL(f.exm_code, '201') AS [Exam Code],
+                            ISNULL(f.exm_year, '2026') AS [Exam Year],
+                            ISNULL(agg.TotalRows, 0) AS [Total Rows],
+                            ISNULL(agg.ErrRows, 0) AS [Remaining Errors],
+                            CASE 
+                                WHEN f.solve_status = 'SOLVED' THEN 'SOLVED (' + ISNULL(f.solver_name, '') + ')'
+                                WHEN f.solve_status = 'solving' AND f.solver_name <> '{0}' THEN 'SOLVING (' + ISNULL(f.solver_name, '') + ')'
+                                WHEN f.solve_status = 'solving' AND f.solver_name = '{0}' THEN 'MY WORK IN PROGRESS'
+                                ELSE 'UNASSIGNED (AVAILABLE)'
+                            END AS [Status / Solver],
+                            f.insert_date
+                        FROM dbo.H_file_list f
+                        LEFT JOIN (
+                            SELECT file_name, COUNT(*) AS TotalRows,
+                                   SUM(CASE WHEN ISNULL(err_dscr, '') <> '' THEN 1 ELSE 0 END) AS ErrRows
+                            FROM dbo.H_solving WITH (NOLOCK)
+                            GROUP BY file_name
+                        ) agg ON agg.file_name = f.file_name
+
+                        UNION ALL
+
+                        SELECT 
+                            m.file_name AS [File Name],
+                            'MCQ' AS [Type],
+                            ISNULL(m.pap_code, '') AS [Paper Code],
+                            ISNULL(m.exm_code, '5') AS [Exam Code],
+                            ISNULL(m.exm_year, '2026') AS [Exam Year],
+                            ISNULL(magg.TotalRows, 0) AS [Total Rows],
+                            ISNULL(magg.ErrRows, 0) AS [Remaining Errors],
+                            CASE 
+                                WHEN m.solve_status = 'SOLVED' THEN 'SOLVED (' + ISNULL(m.solver_name, '') + ')'
+                                WHEN m.solve_status = 'solving' AND m.solver_name <> '{0}' THEN 'SOLVING (' + ISNULL(m.solver_name, '') + ')'
+                                WHEN m.solve_status = 'solving' AND m.solver_name = '{0}' THEN 'MY WORK IN PROGRESS'
+                                ELSE 'UNASSIGNED (AVAILABLE)'
+                            END AS [Status / Solver],
+                            m.insert_date
+                        FROM dbo.mcq_file_list m
+                        LEFT JOIN (
+                            SELECT filename, COUNT(*) AS TotalRows,
+                                   SUM(CASE WHEN ISNULL(err_dscr, '') <> '' THEN 1 ELSE 0 END) AS ErrRows
+                            FROM dbo.MCQ_solving WITH (NOLOCK)
+                            GROUP BY filename
+                        ) magg ON magg.filename = m.file_name
+                    ) allFiles
+                    ORDER BY insert_date DESC", username);
 
                 SqlDataAdapter da = new SqlDataAdapter(new SqlCommand(query, con));
                 DataTable dt = new DataTable();
                 da.Fill(dt);
+                if (dt.Columns.Contains("insert_date")) dt.Columns.Remove("insert_date");
 
                 dgvFiles.DataSource = dt;
                 UITheme.StyleDataGridView(dgvFiles);
@@ -254,30 +283,30 @@ namespace NU_Solver
         {
             try
             {
-                SqlConnection con = Database.GetConnectionObj();
-                if (con == null) throw new Exception("Can't create and open a connection");                
-                SqlCommand cmd = new SqlCommand("", con);
-
-                cmd.CommandText = 
-                    "UPDATE dbo.H_file_list " +
-                    "SET solver_name = @uname, solve_status = 'solving', start_date = CURRENT_TIMESTAMP " +
-                    "WHERE file_name = @fname AND (ISNULL(solver_name, '__NONE') IN ('__NONE', '', 'NONE', @uname))";
-                cmd.Parameters.AddWithValue("@uname", username);
-                cmd.Parameters.AddWithValue("@fname", filename);
-
-                int rowsAffected = cmd.ExecuteNonQuery();
-                if (rowsAffected == 0)
+                using (SqlConnection con = Database.GetConnectionObj())
                 {
-                    cmd.CommandText = "SELECT COUNT(*) FROM dbo.H_file_list WHERE file_name = @fname AND (solver_name = @uname OR @uname = 'a')";
-                    int cnt = Convert.ToInt32(cmd.ExecuteScalar());
-                    con.Close();
-                    con.Dispose();
-                    return cnt > 0;
-                }
+                    if (con == null) throw new Exception("Can't create and open a connection");
+                    string tableName = McqManager.IsMcqFile(con, filename) ? "dbo.mcq_file_list" : "dbo.H_file_list";
 
-                con.Close();
-                con.Dispose();
-                return true;
+                    using (SqlCommand cmd = new SqlCommand("", con))
+                    {
+                        cmd.CommandText =
+                            "UPDATE " + tableName + " " +
+                            "SET solver_name = @uname, solve_status = 'solving', start_date = CURRENT_TIMESTAMP " +
+                            "WHERE file_name = @fname AND (ISNULL(solver_name, '__NONE') IN ('__NONE', '', 'NONE', @uname))";
+                        cmd.Parameters.AddWithValue("@uname", username);
+                        cmd.Parameters.AddWithValue("@fname", filename);
+
+                        int rowsAffected = cmd.ExecuteNonQuery();
+                        if (rowsAffected == 0)
+                        {
+                            cmd.CommandText = "SELECT COUNT(*) FROM " + tableName + " WHERE file_name = @fname AND (solver_name = @uname OR @uname = 'a')";
+                            int cnt = Convert.ToInt32(cmd.ExecuteScalar());
+                            return cnt > 0;
+                        }
+                    }
+                    return true;
+                }
             }
             catch (Exception ee)
             {

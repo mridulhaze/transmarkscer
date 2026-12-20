@@ -848,7 +848,7 @@ namespace NU_Solver
                     {
                         DialogResult dialogResult = MessageBox.Show(
                             this,
-                            string.Format("All {0} MCQ scanner files uploaded successfully ({1:N0} total rows) into [dbo].[htemp_mcq_format]!\n\n" +
+                            string.Format("All {0} MCQ scanner files uploaded successfully ({1:N0} total rows) into [dbo].[MCQ_solving] and [dbo].[mcq_file_list]!\n\n" +
                             "• Click 'Yes' to open the MCQ Solve Panel now.\n" +
                             "• Click 'No' to return to Uploader Dashboard.", successFiles, totalRows),
                             "MCQ Upload Complete",

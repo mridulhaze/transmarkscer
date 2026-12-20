@@ -39,117 +39,127 @@ namespace NU_Solver
         {
             try
             {
-                SqlConnection con = Database.GetConnectionObj();
-                if (con == null) return;
-
-                // Populate Solvers Dropdown for Assignment
-                SqlCommand cmdSolversList = new SqlCommand("SELECT solver_name FROM dbo.solvers ORDER BY solver_name", con);
-                SqlDataReader rdrSolvers = cmdSolversList.ExecuteReader();
-                cmbAssignSolver.Items.Clear();
-                while (rdrSolvers.Read())
+                using (SqlConnection con = Database.GetConnectionObj())
                 {
-                    string sName = rdrSolvers["solver_name"].ToString().Trim();
-                    if (!string.IsNullOrEmpty(sName) && sName.ToUpper() != "NONE" && sName.ToUpper() != "ALL" && sName.ToUpper() != "UNASSIGNED")
+                    if (con == null) return;
+
+                    McqManager.EnsureMcqSchema(con);
+
+                    // Populate Solvers Dropdown for Assignment
+                    using (SqlCommand cmdSolversList = new SqlCommand("SELECT solver_name FROM dbo.solvers ORDER BY solver_name", con))
+                    using (SqlDataReader rdrSolvers = cmdSolversList.ExecuteReader())
                     {
-                        cmbAssignSolver.Items.Add(sName);
+                        cmbAssignSolver.Items.Clear();
+                        while (rdrSolvers.Read())
+                        {
+                            string sName = rdrSolvers["solver_name"].ToString().Trim();
+                            if (!string.IsNullOrEmpty(sName) && sName.ToUpper() != "NONE" && sName.ToUpper() != "ALL" && sName.ToUpper() != "UNASSIGNED")
+                            {
+                                cmbAssignSolver.Items.Add(sName);
+                            }
+                        }
                     }
-                }
-                rdrSolvers.Dispose();
 
-                // 1. Overall Statistics Summary
-                int totalFiles = 0;
-                int solvedFiles = 0;
-                int unsolvedFiles = 0;
-                int unassignedFiles = 0;
+                    // 1. Overall Statistics Summary (H_file_list + mcq_file_list)
+                    int totalFiles = 0;
+                    int solvedFiles = 0;
+                    int unsolvedFiles = 0;
+                    int unassignedFiles = 0;
 
-                SqlCommand cmdSummary = new SqlCommand(@"
-                    SELECT 
-                        COUNT(file_name) AS TotalFiles,
-                        SUM(CASE WHEN solve_status = 'SOLVED' THEN 1 ELSE 0 END) AS SolvedFiles,
-                        SUM(CASE WHEN ISNULL(solve_status, '') <> 'SOLVED' THEN 1 ELSE 0 END) AS UnsolvedFiles,
-                        SUM(CASE WHEN solver_name IS NULL OR LTRIM(RTRIM(solver_name)) = '' OR solver_name = 'NONE' OR solver_name = '__NONE' OR solver_name = 'Unassigned' THEN 1 ELSE 0 END) AS UnassignedFiles
-                    FROM dbo.H_file_list", con);
+                    SqlCommand cmdSummary = new SqlCommand(@"
+                        SELECT 
+                            COUNT(file_name) AS TotalFiles,
+                            SUM(CASE WHEN solve_status = 'SOLVED' THEN 1 ELSE 0 END) AS SolvedFiles,
+                            SUM(CASE WHEN ISNULL(solve_status, '') <> 'SOLVED' THEN 1 ELSE 0 END) AS UnsolvedFiles,
+                            SUM(CASE WHEN solver_name IS NULL OR LTRIM(RTRIM(solver_name)) = '' OR solver_name = 'NONE' OR solver_name = '__NONE' OR solver_name = 'Unassigned' THEN 1 ELSE 0 END) AS UnassignedFiles
+                        FROM (
+                            SELECT file_name, solve_status, solver_name FROM dbo.H_file_list
+                            UNION ALL
+                            SELECT file_name, solve_status, solver_name FROM dbo.mcq_file_list
+                        ) allF", con);
 
-                SqlDataReader reader = cmdSummary.ExecuteReader();
-                if (reader.Read())
-                {
-                    totalFiles = reader["TotalFiles"] != DBNull.Value ? Convert.ToInt32(reader["TotalFiles"]) : 0;
-                    solvedFiles = reader["SolvedFiles"] != DBNull.Value ? Convert.ToInt32(reader["SolvedFiles"]) : 0;
-                    unsolvedFiles = reader["UnsolvedFiles"] != DBNull.Value ? Convert.ToInt32(reader["UnsolvedFiles"]) : 0;
-                    unassignedFiles = reader["UnassignedFiles"] != DBNull.Value ? Convert.ToInt32(reader["UnassignedFiles"]) : 0;
+                    using (SqlDataReader reader = cmdSummary.ExecuteReader())
+                    {
+                        if (reader.Read())
+                        {
+                            totalFiles = reader["TotalFiles"] != DBNull.Value ? Convert.ToInt32(reader["TotalFiles"]) : 0;
+                            solvedFiles = reader["SolvedFiles"] != DBNull.Value ? Convert.ToInt32(reader["SolvedFiles"]) : 0;
+                            unsolvedFiles = reader["UnsolvedFiles"] != DBNull.Value ? Convert.ToInt32(reader["UnsolvedFiles"]) : 0;
+                            unassignedFiles = reader["UnassignedFiles"] != DBNull.Value ? Convert.ToInt32(reader["UnassignedFiles"]) : 0;
 
-                    lblTotalFilesVal.Text = totalFiles.ToString();
-                    lblSolvedFilesVal.Text = solvedFiles.ToString();
-                    lblUnsolvedFilesVal.Text = unsolvedFiles.ToString();
-                }
-                reader.Dispose();
+                            lblTotalFilesVal.Text = totalFiles.ToString();
+                            lblSolvedFilesVal.Text = solvedFiles.ToString();
+                            lblUnsolvedFilesVal.Text = unsolvedFiles.ToString();
+                        }
+                    }
 
-                // 2. Active Solvers Count
-                SqlCommand cmdSolversCount = new SqlCommand("SELECT COUNT(*) FROM dbo.solvers WHERE status = 'solver'", con);
-                object solverObj = cmdSolversCount.ExecuteScalar();
-                lblActiveSolversVal.Text = solverObj != null ? solverObj.ToString() : "0";
+                    // 2. Active Solvers Count
+                    using (SqlCommand cmdSolversCount = new SqlCommand("SELECT COUNT(*) FROM dbo.solvers WHERE status = 'solver'", con))
+                    {
+                        object solverObj = cmdSolversCount.ExecuteScalar();
+                        lblActiveSolversVal.Text = solverObj != null ? solverObj.ToString() : "0";
+                    }
 
-                // 3. Construct Solvers & Files Summary Table
-                DataTable dtReport = new DataTable();
-                dtReport.Columns.Add("Username", typeof(string));
-                dtReport.Columns.Add("Full Name", typeof(string));
-                dtReport.Columns.Add("Role", typeof(string));
-                dtReport.Columns.Add("Assigned", typeof(int));
-                dtReport.Columns.Add("Solved", typeof(int));
-                dtReport.Columns.Add("Pending", typeof(int));
+                    // 3. Construct Solvers & Files Summary Table
+                    DataTable dtReport = new DataTable();
+                    dtReport.Columns.Add("Username", typeof(string));
+                    dtReport.Columns.Add("Full Name", typeof(string));
+                    dtReport.Columns.Add("Role", typeof(string));
+                    dtReport.Columns.Add("Assigned", typeof(int));
+                    dtReport.Columns.Add("Solved", typeof(int));
+                    dtReport.Columns.Add("Pending", typeof(int));
 
-                // Add special summary rows at top
-                dtReport.Rows.Add("ALL", "ALL UPLOADED FILES", "All Files Overview", totalFiles, solvedFiles, unsolvedFiles);
-                dtReport.Rows.Add("UNASSIGNED", "UNASSIGNED / AVAILABLE FILES", "Needs Solver Assignment", unassignedFiles, 0, unassignedFiles);
+                    dtReport.Rows.Add("ALL", "ALL UPLOADED FILES", "All Files Overview", totalFiles, solvedFiles, unsolvedFiles);
+                    dtReport.Rows.Add("UNASSIGNED", "UNASSIGNED / AVAILABLE FILES", "Needs Solver Assignment", unassignedFiles, 0, unassignedFiles);
 
-                // Fetch individual solver stats from DB
-                SqlCommand cmdSolverReport = new SqlCommand(@"
-                    SELECT 
-                        s.solver_name AS [Username],
-                        ISNULL(s.full_name, s.solver_name) AS [Full Name],
-                        s.status AS [Role],
-                        COUNT(f.file_name) AS [Assigned],
-                        SUM(CASE WHEN f.solve_status = 'SOLVED' THEN 1 ELSE 0 END) AS [Solved],
-                        SUM(CASE WHEN f.solve_status = 'SOLVED' THEN 0 ELSE 1 END) AS [Pending]
-                    FROM dbo.solvers s
-                    LEFT JOIN dbo.H_file_list f ON s.solver_name = f.solver_name
-                    WHERE s.solver_name IS NOT NULL AND LTRIM(RTRIM(s.solver_name)) <> '' AND s.solver_name <> 'NONE'
-                    GROUP BY s.solver_name, s.full_name, s.status
-                    ORDER BY [Solved] DESC, [Assigned] DESC", con);
+                    SqlCommand cmdSolverReport = new SqlCommand(@"
+                        SELECT 
+                            s.solver_name AS [Username],
+                            ISNULL(s.full_name, s.solver_name) AS [Full Name],
+                            s.status AS [Role],
+                            COUNT(f.file_name) AS [Assigned],
+                            ISNULL(SUM(CASE WHEN f.solve_status = 'SOLVED' THEN 1 ELSE 0 END), 0) AS [Solved],
+                            ISNULL(SUM(CASE WHEN f.file_name IS NOT NULL AND ISNULL(f.solve_status, '') <> 'SOLVED' THEN 1 ELSE 0 END), 0) AS [Pending]
+                        FROM dbo.solvers s
+                        LEFT JOIN (
+                            SELECT file_name, solver_name, solve_status FROM dbo.H_file_list
+                            UNION ALL
+                            SELECT file_name, solver_name, solve_status FROM dbo.mcq_file_list
+                        ) f ON s.solver_name = f.solver_name
+                        WHERE s.solver_name IS NOT NULL AND LTRIM(RTRIM(s.solver_name)) <> '' AND s.solver_name <> 'NONE'
+                        GROUP BY s.solver_name, s.full_name, s.status
+                        ORDER BY [Solved] DESC, [Assigned] DESC", con);
 
-                SqlDataReader rdrStats = cmdSolverReport.ExecuteReader();
-                while (rdrStats.Read())
-                {
-                    string uName = rdrStats["Username"].ToString();
-                    string fName = rdrStats["Full Name"].ToString();
-                    string rRole = rdrStats["Role"].ToString();
-                    int assigned = Convert.ToInt32(rdrStats["Assigned"]);
-                    int solved = Convert.ToInt32(rdrStats["Solved"]);
-                    int pending = Convert.ToInt32(rdrStats["Pending"]);
+                    using (SqlDataReader rdrStats = cmdSolverReport.ExecuteReader())
+                    {
+                        while (rdrStats.Read())
+                        {
+                            dtReport.Rows.Add(
+                                rdrStats["Username"].ToString(),
+                                rdrStats["Full Name"].ToString(),
+                                rdrStats["Role"].ToString(),
+                                Convert.ToInt32(rdrStats["Assigned"]),
+                                Convert.ToInt32(rdrStats["Solved"]),
+                                Convert.ToInt32(rdrStats["Pending"]));
+                        }
+                    }
 
-                    dtReport.Rows.Add(uName, fName, rRole, assigned, solved, pending);
-                }
-                rdrStats.Dispose();
+                    // Suppress SelectionChanged while binding to avoid redundant DB queries on login
+                    dgvSolverReport.SelectionChanged -= dgvSolverReport_SelectionChanged;
+                    dgvSolverReport.DataSource = dtReport;
+                    UITheme.StyleDataGridView(dgvSolverReport);
+                    if (dgvSolverReport.Columns["Full Name"] != null)
+                    {
+                        dgvSolverReport.Columns["Full Name"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                    }
+                    if (dgvSolverReport.Rows.Count > 0)
+                    {
+                        dgvSolverReport.Rows[0].Selected = true;
+                    }
+                    dgvSolverReport.SelectionChanged += dgvSolverReport_SelectionChanged;
 
-                dgvSolverReport.DataSource = dtReport;
-                UITheme.StyleDataGridView(dgvSolverReport);
-                if (dgvSolverReport.Columns["Full Name"] != null)
-                {
-                    dgvSolverReport.Columns["Full Name"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-                }
-
-                con.Close();
-                con.Dispose();
-
-                // Auto-select the first row ("ALL") by default to display all uploaded files immediately
-                if (dgvSolverReport.Rows.Count > 0)
-                {
-                    dgvSolverReport.Rows[0].Selected = true;
-                    dgvSolverReport_SelectionChanged(null, null);
-                }
-                else
-                {
-                    LoadFilesForSelectedSolver("ALL", "ALL UPLOADED FILES");
+                    // Load files ONCE reusing the already-open connection
+                    LoadFilesForSelectedSolver("ALL", "ALL UPLOADED FILES", con);
                 }
             }
             catch (Exception ex)
@@ -179,77 +189,115 @@ namespace NU_Solver
             }
         }
 
-        public void LoadFilesForSelectedSolver(string targetUser, string fullName)
+        public void LoadFilesForSelectedSolver(string targetUser, string fullName, SqlConnection existingCon = null)
         {
+            bool ownsCon = (existingCon == null);
+            SqlConnection con = existingCon;
             try
             {
-                SqlConnection con = Database.GetConnectionObj();
-                if (con == null) return;
+                if (ownsCon)
+                {
+                    con = Database.GetConnectionObj();
+                    if (con == null) return;
+                }
 
-                try { McqManager.EnsureMcqSchema(con); } catch { }
+                McqManager.EnsureMcqSchema(con);
 
                 pnlRightGroup.Text = string.Format("📁 Uploaded Files: {0} ({1})", fullName, targetUser);
 
-                string selectCols = @"
+                string whereClause = "";
+                if (targetUser == "UNASSIGNED" || targetUser == "NONE" || string.IsNullOrEmpty(targetUser))
+                {
+                    whereClause = @"
+                        WHERE solver_name IS NULL 
+                           OR LTRIM(RTRIM(solver_name)) = '' 
+                           OR solver_name = 'NONE' 
+                           OR solver_name = '__NONE' 
+                           OR solver_name = 'Unassigned'";
+                }
+                else if (targetUser != "ALL")
+                {
+                    whereClause = " WHERE solver_name = @targetUser";
+                }
+
+                string sql = @"
+                    SELECT [File Name], [Type], [Paper Code], [Exam Code], [Exam Year],
+                           [Assigned Solver], [Status], [Started At], [Total Rows], [Error Rows]
+                    FROM (
                         SELECT 
                             f.file_name AS [File Name],
-                            ISNULL(f.file_type, 'H_TYPE') AS [Type],
+                            'H_TYPE' AS [Type],
                             ISNULL(f.pap_code, '') AS [Paper Code],
                             ISNULL(f.exm_code, '201') AS [Exam Code],
                             ISNULL(f.exm_year, '2026') AS [Exam Year],
                             ISNULL(f.solver_name, 'UNASSIGNED') AS [Assigned Solver],
                             ISNULL(f.solve_status, 'PENDING') AS [Status],
                             ISNULL(CONVERT(VARCHAR, f.start_date, 120), 'Unassigned') AS [Started At],
-                            CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
-                                 THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name)
-                                 ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name)
-                            END AS [Total Rows],
-                            CASE WHEN ISNULL(f.file_type, '') = 'MCQ'
-                                 THEN (SELECT COUNT(*) FROM dbo.htemp_mcq_format m WHERE m.filename = f.file_name AND ISNULL(m.err_dscr, '') <> '')
-                                 ELSE (SELECT COUNT(*) FROM dbo.H_solving s WHERE s.file_name = f.file_name AND ISNULL(s.err_dscr, '') <> '')
-                            END AS [Error Rows]
-                        FROM dbo.H_file_list f ";
+                            ISNULL(agg.TotalRows, 0) AS [Total Rows],
+                            ISNULL(agg.ErrRows, 0) AS [Error Rows],
+                            f.solver_name,
+                            f.insert_date
+                        FROM dbo.H_file_list f
+                        LEFT JOIN (
+                            SELECT file_name, COUNT(*) AS TotalRows,
+                                   SUM(CASE WHEN ISNULL(err_dscr, '') <> '' THEN 1 ELSE 0 END) AS ErrRows
+                            FROM dbo.H_solving WITH (NOLOCK)
+                            GROUP BY file_name
+                        ) agg ON agg.file_name = f.file_name
 
-                SqlCommand cmdFiles;
-                if (targetUser == "ALL")
-                {
-                    cmdFiles = new SqlCommand(selectCols + " ORDER BY f.insert_date DESC", con);
-                }
-                else if (targetUser == "UNASSIGNED" || targetUser == "NONE" || string.IsNullOrEmpty(targetUser))
-                {
-                    cmdFiles = new SqlCommand(selectCols + @"
-                        WHERE f.solver_name IS NULL 
-                           OR LTRIM(RTRIM(f.solver_name)) = '' 
-                           OR f.solver_name = 'NONE' 
-                           OR f.solver_name = '__NONE' 
-                           OR f.solver_name = 'Unassigned'
-                        ORDER BY f.insert_date DESC", con);
-                }
-                else
-                {
-                    cmdFiles = new SqlCommand(selectCols + @"
-                        WHERE f.solver_name = @targetUser
-                        ORDER BY f.insert_date DESC", con);
-                    cmdFiles.Parameters.AddWithValue("@targetUser", targetUser);
-                }
+                        UNION ALL
 
-                SqlDataAdapter daFiles = new SqlDataAdapter(cmdFiles);
-                DataTable dtFiles = new DataTable();
-                daFiles.Fill(dtFiles);
-                dgvUnsolvedFiles.DataSource = dtFiles;
-                UITheme.StyleDataGridView(dgvUnsolvedFiles);
+                        SELECT 
+                            m.file_name AS [File Name],
+                            'MCQ' AS [Type],
+                            ISNULL(m.pap_code, '') AS [Paper Code],
+                            ISNULL(m.exm_code, '5') AS [Exam Code],
+                            ISNULL(m.exm_year, '2026') AS [Exam Year],
+                            ISNULL(m.solver_name, 'UNASSIGNED') AS [Assigned Solver],
+                            ISNULL(m.solve_status, 'PENDING') AS [Status],
+                            ISNULL(CONVERT(VARCHAR, m.start_date, 120), 'Unassigned') AS [Started At],
+                            ISNULL(magg.TotalRows, 0) AS [Total Rows],
+                            ISNULL(magg.ErrRows, 0) AS [Error Rows],
+                            m.solver_name,
+                            m.insert_date
+                        FROM dbo.mcq_file_list m
+                        LEFT JOIN (
+                            SELECT filename, COUNT(*) AS TotalRows,
+                                   SUM(CASE WHEN ISNULL(err_dscr, '') <> '' THEN 1 ELSE 0 END) AS ErrRows
+                            FROM dbo.MCQ_solving WITH (NOLOCK)
+                            GROUP BY filename
+                        ) magg ON magg.filename = m.file_name
+                    ) unified " + whereClause + " ORDER BY insert_date DESC";
 
-                if (dgvUnsolvedFiles.Columns["File Name"] != null)
+                using (SqlCommand cmdFiles = new SqlCommand(sql, con))
                 {
-                    dgvUnsolvedFiles.Columns["File Name"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                    if (targetUser != "ALL" && targetUser != "UNASSIGNED" && targetUser != "NONE" && !string.IsNullOrEmpty(targetUser))
+                    {
+                        cmdFiles.Parameters.AddWithValue("@targetUser", targetUser);
+                    }
+                    using (SqlDataAdapter daFiles = new SqlDataAdapter(cmdFiles))
+                    {
+                        DataTable dtFiles = new DataTable();
+                        daFiles.Fill(dtFiles);
+                        dgvUnsolvedFiles.DataSource = dtFiles;
+                        UITheme.StyleDataGridView(dgvUnsolvedFiles);
+                        if (dgvUnsolvedFiles.Columns["File Name"] != null)
+                        {
+                            dgvUnsolvedFiles.Columns["File Name"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                        }
+                    }
                 }
-
-                con.Close();
-                con.Dispose();
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Error loading solver files:\n" + ex.Message);
+            }
+            finally
+            {
+                if (ownsCon && con != null)
+                {
+                    try { con.Close(); con.Dispose(); } catch { }
+                }
             }
         }
 
@@ -276,27 +324,37 @@ namespace NU_Solver
                 SqlConnection con = Database.GetConnectionObj();
                 if (con == null) return;
 
-                SqlCommand cmd = new SqlCommand(
-                    "UPDATE dbo.H_file_list SET solver_name = @solver, solve_status = 'solving', start_date = CURRENT_TIMESTAMP WHERE file_name = @file", con);
-                cmd.Parameters.AddWithValue("@solver", selectedSolver);
-                cmd.Parameters.AddWithValue("@file", selectedFile);
-                cmd.ExecuteNonQuery();
+                bool isMcq = dgvUnsolvedFiles.Columns.Contains("Type") && dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value != null &&
+                             string.Equals(dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value.ToString().Trim(), "MCQ", StringComparison.OrdinalIgnoreCase);
 
-                SqlCommand cmdSolving = new SqlCommand(
-                    "UPDATE dbo.H_solving SET solver = @solver WHERE file_name = @file", con);
-                cmdSolving.Parameters.AddWithValue("@solver", selectedSolver);
-                cmdSolving.Parameters.AddWithValue("@file", selectedFile);
-                cmdSolving.ExecuteNonQuery();
-
-                try
+                if (isMcq)
                 {
+                    SqlCommand cmd = new SqlCommand(
+                        "UPDATE dbo.mcq_file_list SET solver_name = @solver, solve_status = 'solving', start_date = CURRENT_TIMESTAMP WHERE file_name = @file", con);
+                    cmd.Parameters.AddWithValue("@solver", selectedSolver);
+                    cmd.Parameters.AddWithValue("@file", selectedFile);
+                    cmd.ExecuteNonQuery();
+
                     SqlCommand cmdMcq = new SqlCommand(
-                        "UPDATE dbo.htemp_mcq_format SET solver = @solver WHERE filename = @file", con);
+                        "UPDATE dbo.MCQ_solving SET solver = @solver WHERE filename = @file", con);
                     cmdMcq.Parameters.AddWithValue("@solver", selectedSolver);
                     cmdMcq.Parameters.AddWithValue("@file", selectedFile);
                     cmdMcq.ExecuteNonQuery();
                 }
-                catch { }
+                else
+                {
+                    SqlCommand cmd = new SqlCommand(
+                        "UPDATE dbo.H_file_list SET solver_name = @solver, solve_status = 'solving', start_date = CURRENT_TIMESTAMP WHERE file_name = @file", con);
+                    cmd.Parameters.AddWithValue("@solver", selectedSolver);
+                    cmd.Parameters.AddWithValue("@file", selectedFile);
+                    cmd.ExecuteNonQuery();
+
+                    SqlCommand cmdSolving = new SqlCommand(
+                        "UPDATE dbo.H_solving SET solver = @solver WHERE file_name = @file", con);
+                    cmdSolving.Parameters.AddWithValue("@solver", selectedSolver);
+                    cmdSolving.Parameters.AddWithValue("@file", selectedFile);
+                    cmdSolving.ExecuteNonQuery();
+                }
 
                 con.Close();
                 con.Dispose();
@@ -326,24 +384,33 @@ namespace NU_Solver
                 SqlConnection con = Database.GetConnectionObj();
                 if (con == null) return;
 
-                SqlCommand cmd = new SqlCommand(
-                    "UPDATE dbo.H_file_list SET solver_name = NULL, solve_status = 'PENDING', start_date = NULL WHERE file_name = @file", con);
-                cmd.Parameters.AddWithValue("@file", selectedFile);
-                cmd.ExecuteNonQuery();
+                bool isMcq = dgvUnsolvedFiles.Columns.Contains("Type") && dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value != null &&
+                             string.Equals(dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value.ToString().Trim(), "MCQ", StringComparison.OrdinalIgnoreCase);
 
-                SqlCommand cmdSolving = new SqlCommand(
-                    "UPDATE dbo.H_solving SET solver = NULL WHERE file_name = @file", con);
-                cmdSolving.Parameters.AddWithValue("@file", selectedFile);
-                cmdSolving.ExecuteNonQuery();
-
-                try
+                if (isMcq)
                 {
+                    SqlCommand cmd = new SqlCommand(
+                        "UPDATE dbo.mcq_file_list SET solver_name = NULL, solve_status = 'PENDING', start_date = NULL WHERE file_name = @file", con);
+                    cmd.Parameters.AddWithValue("@file", selectedFile);
+                    cmd.ExecuteNonQuery();
+
                     SqlCommand cmdMcq = new SqlCommand(
-                        "UPDATE dbo.htemp_mcq_format SET solver = NULL WHERE filename = @file", con);
+                        "UPDATE dbo.MCQ_solving SET solver = NULL WHERE filename = @file", con);
                     cmdMcq.Parameters.AddWithValue("@file", selectedFile);
                     cmdMcq.ExecuteNonQuery();
                 }
-                catch { }
+                else
+                {
+                    SqlCommand cmd = new SqlCommand(
+                        "UPDATE dbo.H_file_list SET solver_name = NULL, solve_status = 'PENDING', start_date = NULL WHERE file_name = @file", con);
+                    cmd.Parameters.AddWithValue("@file", selectedFile);
+                    cmd.ExecuteNonQuery();
+
+                    SqlCommand cmdSolving = new SqlCommand(
+                        "UPDATE dbo.H_solving SET solver = NULL WHERE file_name = @file", con);
+                    cmdSolving.Parameters.AddWithValue("@file", selectedFile);
+                    cmdSolving.ExecuteNonQuery();
+                }
 
                 con.Close();
                 con.Dispose();
@@ -376,21 +443,29 @@ namespace NU_Solver
                     SqlConnection con = Database.GetConnectionObj();
                     if (con == null) return;
 
-                    SqlCommand cmdSolving = new SqlCommand("DELETE FROM dbo.H_solving WHERE file_name = @file", con);
-                    cmdSolving.Parameters.AddWithValue("@file", selectedFile);
-                    cmdSolving.ExecuteNonQuery();
+                    bool isMcq = dgvUnsolvedFiles.Columns.Contains("Type") && dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value != null &&
+                                 string.Equals(dgvUnsolvedFiles.CurrentRow.Cells["Type"].Value.ToString().Trim(), "MCQ", StringComparison.OrdinalIgnoreCase);
 
-                    try
+                    if (isMcq)
                     {
-                        SqlCommand cmdMcq = new SqlCommand("DELETE FROM dbo.htemp_mcq_format WHERE filename = @file", con);
+                        SqlCommand cmdMcq = new SqlCommand("DELETE FROM dbo.MCQ_solving WHERE filename = @file", con);
                         cmdMcq.Parameters.AddWithValue("@file", selectedFile);
                         cmdMcq.ExecuteNonQuery();
-                    }
-                    catch { }
 
-                    SqlCommand cmdFileList = new SqlCommand("DELETE FROM dbo.H_file_list WHERE file_name = @file", con);
-                    cmdFileList.Parameters.AddWithValue("@file", selectedFile);
-                    cmdFileList.ExecuteNonQuery();
+                        SqlCommand cmdMcqList = new SqlCommand("DELETE FROM dbo.mcq_file_list WHERE file_name = @file", con);
+                        cmdMcqList.Parameters.AddWithValue("@file", selectedFile);
+                        cmdMcqList.ExecuteNonQuery();
+                    }
+                    else
+                    {
+                        SqlCommand cmdSolving = new SqlCommand("DELETE FROM dbo.H_solving WHERE file_name = @file", con);
+                        cmdSolving.Parameters.AddWithValue("@file", selectedFile);
+                        cmdSolving.ExecuteNonQuery();
+
+                        SqlCommand cmdFileList = new SqlCommand("DELETE FROM dbo.H_file_list WHERE file_name = @file", con);
+                        cmdFileList.Parameters.AddWithValue("@file", selectedFile);
+                        cmdFileList.ExecuteNonQuery();
+                    }
 
                     con.Close();
                     con.Dispose();
@@ -978,7 +1053,8 @@ namespace NU_Solver
                 {
                     if (con != null)
                     {
-                        string query = "SELECT file_name FROM dbo.H_file_list ORDER BY file_name";
+                        McqManager.EnsureMcqSchema(con);
+                        string query = "SELECT file_name FROM dbo.H_file_list UNION SELECT file_name FROM dbo.mcq_file_list ORDER BY 1";
                         using (SqlCommand cmd = new SqlCommand(query, con))
                         using (SqlDataReader reader = cmd.ExecuteReader())
                         {

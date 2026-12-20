@@ -743,8 +743,26 @@ WHERE bhexcode IS NOT NULL OR bdexcode IS NOT NULL";
                     )"
                 },
                 {
-                    "htemp_mcq_format",
-                    @"CREATE TABLE [dbo].[htemp_mcq_format] (
+                    "mcq_file_list",
+                    @"CREATE TABLE [dbo].[mcq_file_list] (
+                        [file_name] varchar(30) NOT NULL PRIMARY KEY,
+                        [solver_name] varchar(20) NULL,
+                        [solve_status] varchar(15) NULL,
+                        [start_date] date NULL,
+                        [end_date] date NULL,
+                        [solver_comments] varchar(255) NULL,
+                        [pap_code] varchar(6) NULL,
+                        [insert_date] datetime NULL,
+                        [rows] int NULL,
+                        [corrected_rows] int NULL,
+                        [master_file] varchar(255) NULL,
+                        [exm_code] varchar(6) NULL,
+                        [exm_year] varchar(4) NULL
+                    )"
+                },
+                {
+                    "MCQ_solving",
+                    @"CREATE TABLE [dbo].[MCQ_solving] (
                         [id] bigint NOT NULL IDENTITY(1,1) PRIMARY KEY,
                         [sl] varchar(10) NULL,
                         [filename] varchar(255) NULL,
@@ -784,8 +802,8 @@ WHERE bhexcode IS NOT NULL OR bdexcode IS NOT NULL";
                     )"
                 },
                 {
-                    "htemp_mcq_ans",
-                    @"CREATE TABLE [dbo].[htemp_mcq_ans] (
+                    "mcq_answer",
+                    @"CREATE TABLE [dbo].[mcq_answer] (
                         [course_code] varchar(255) NOT NULL,
                         [SEMESTER] varchar(255) NULL,
                         [exam_year] varchar(255) NOT NULL,
@@ -810,7 +828,7 @@ WHERE bhexcode IS NOT NULL OR bdexcode IS NOT NULL";
                         [mca19] varchar(255) NULL,
                         [mca20] varchar(255) NULL,
                         [mark] int NULL,
-                        CONSTRAINT [PK_htemp_mcq_ans] PRIMARY KEY ([course_code], [exam_year])
+                        CONSTRAINT [PK_mcq_answer] PRIMARY KEY ([course_code], [exam_year])
                     )"
                 },
                 {

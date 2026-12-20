@@ -31,43 +31,47 @@ namespace NU_Solver
             //return;
             try
             {
-                SqlConnection con = Database.GetConnectionObj();
-                if (con == null)
+                using (SqlConnection con = Database.GetConnectionObj())
                 {
-                    MessageBox.Show("Connection Problem");
-                    return;
-                }
-                SqlCommand cmd = new SqlCommand("",con);
-                username = tb_username.Text.ToString();
-                password = tb_password.Text.ToString();
-
-                cmd.CommandText = String.Format("SELECT dbo.solvers.status FROM dbo.solvers WHERE dbo.solvers.solver_name = '{0}' AND dbo.solvers.passkey = '{1}'", username, password);
-                SqlDataReader reader = cmd.ExecuteReader();
-                if (reader.Read())
-                {
-                    //MessageBox.Show(reader["status"].ToString());
-                    Database.init();
-
-                    if (reader["status"].ToString() == "solver")
+                    if (con == null)
                     {
-                        loadAppropriateWindow();
+                        MessageBox.Show("Connection Problem");
                         return;
                     }
-                    else if (reader["status"].ToString() == "uploader" || reader["status"].ToString() == "admin")
+                    username = tb_username.Text.Trim();
+                    password = tb_password.Text.Trim();
+
+                    string userRole = null;
+                    using (SqlCommand cmd = new SqlCommand(
+                        "SELECT dbo.solvers.status FROM dbo.solvers WHERE dbo.solvers.solver_name = @u AND dbo.solvers.passkey = @p", con))
                     {
-                        UploaderDashboard dashboard = new UploaderDashboard(username, this);
-                        dashboard.Show();
-                        this.Hide();
-                        return;
+                        cmd.Parameters.AddWithValue("@u", username);
+                        cmd.Parameters.AddWithValue("@p", password);
+                        object res = cmd.ExecuteScalar();
+                        if (res != null && res != DBNull.Value)
+                        {
+                            userRole = res.ToString().Trim();
+                        }
                     }
-                    //exm_roll.Add(reader["exm_roll"].ToString());
-                    //reg_no.Add(reader["reg_no"].ToString());
+
+                    if (!string.IsNullOrEmpty(userRole))
+                    {
+                        if (userRole == "solver")
+                        {
+                            Database.init();
+                            loadAppropriateWindow();
+                            return;
+                        }
+                        else if (userRole == "uploader" || userRole == "admin")
+                        {
+                            UploaderDashboard dashboard = new UploaderDashboard(username, this);
+                            dashboard.Show();
+                            this.Hide();
+                            return;
+                        }
+                    }
                 }
-                reader.Dispose();
                 MessageBox.Show("Incorrect username password combination.\nTry again.");
-
-                //MessageBox.Show( username + "\n" + password );
-                //H_file_list_form.H_file_list("File Name", username);  
             }
             catch (Exception ee)
             {
@@ -79,43 +83,62 @@ namespace NU_Solver
         {
             try
             {
-                SqlConnection con = Database.GetConnectionObj();
-                if (con == null) throw new Exception("Can't create and open a connection");
-                SqlCommand cmd = new SqlCommand("", con);
-                cmd.CommandText = string.Format(
-                    "SELECT file_name FROM dbo.H_file_list WHERE solver_name = '{0}' AND solve_status = 'solving'",
-                    username);
-                SqlDataReader reader = cmd.ExecuteReader();
-                if (reader.Read())
+                using (SqlConnection con = Database.GetConnectionObj())
                 {
-                    string filename = reader[0].ToString();
-                    reader.Dispose();
-                    bool isMcq = McqManager.IsMcqFile(con, filename);
-                    con.Close();
-                    con.Dispose();
-                    if (isMcq)
+                    if (con == null) throw new Exception("Can't create and open a connection");
+                    McqManager.EnsureMcqSchema(con);
+
+                    string filename = null;
+                    bool isMcq = false;
+
+                    using (SqlCommand cmdMcq = new SqlCommand(
+                        "SELECT TOP 1 file_name FROM dbo.mcq_file_list WHERE solver_name = @u AND solve_status = 'solving'", con))
                     {
-                        McqSolveForm mcqSlw = new McqSolveForm(filename, username, new H_file_list(username, this));
-                        this.Hide();
-                        mcqSlw.Show();
+                        cmdMcq.Parameters.AddWithValue("@u", username);
+                        object resMcq = cmdMcq.ExecuteScalar();
+                        if (resMcq != null && resMcq != DBNull.Value)
+                        {
+                            filename = resMcq.ToString().Trim();
+                            isMcq = true;
+                        }
+                    }
+
+                    if (string.IsNullOrEmpty(filename))
+                    {
+                        using (SqlCommand cmd = new SqlCommand(
+                            "SELECT TOP 1 file_name FROM dbo.H_file_list WHERE solver_name = @u AND solve_status = 'solving'", con))
+                        {
+                            cmd.Parameters.AddWithValue("@u", username);
+                            object res = cmd.ExecuteScalar();
+                            if (res != null && res != DBNull.Value)
+                            {
+                                filename = res.ToString().Trim();
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(filename))
+                    {
+                        if (isMcq)
+                        {
+                            McqSolveForm mcqSlw = new McqSolveForm(filename, username, new H_file_list(username, this));
+                            this.Hide();
+                            mcqSlw.Show();
+                        }
+                        else
+                        {
+                            H_solve slw = new H_solve(filename, username, getSub(filename), this, false);
+                            this.Hide();
+                            slw.Show();
+                        }
                     }
                     else
                     {
-                        H_solve slw = new H_solve(filename, username, getSub(filename), this, false);
+                        H_file_list H_file_list_form = new H_file_list(username, this);
+                        H_file_list_form.Show();
                         this.Hide();
-                        slw.Show();
                     }
-                    return;
                 }
-                else
-                {
-                    H_file_list H_file_list_form = new H_file_list(username,this);
-                    H_file_list_form.Show();
-                    this.Hide();
-                }
-                reader.Dispose();
-                con.Close();
-                con.Dispose();
             }
             catch (Exception ee)
             {

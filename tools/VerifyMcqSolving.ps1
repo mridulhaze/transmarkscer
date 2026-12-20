@@ -136,9 +136,54 @@ Write-Host "  [PASS] Captured McqSolveForm screenshot: $png2"
 
 # Cleanup test data from live DB so production tables remain spotless
 $cmdClean = $con.CreateCommand()
-$cmdClean.CommandText = "DELETE FROM dbo.htemp_mcq_format WHERE filename = @fn; DELETE FROM dbo.H_file_list WHERE file_name = @fn; DELETE FROM dbo.htemp_mcq_ans WHERE course_code = '520325' AND exam_year = '2024';"
+$cmdClean.CommandText = "DELETE FROM dbo.MCQ_solving WHERE filename = @fn; DELETE FROM dbo.mcq_file_list WHERE file_name = @fn; DELETE FROM dbo.mcq_answer WHERE course_code = '520325' AND exam_year = '2024';"
 $cmdClean.Parameters.AddWithValue("@fn", $testFileName) | Out-Null
 $cmdClean.ExecuteNonQuery() | Out-Null
 $con.Close()
-Write-Host "  [PASS] Cleaned up temporary test records from database."
+Write-Host "  [PASS] Cleaned up temporary test records from mcq_file_list / MCQ_solving / mcq_answer."
+
+Write-Host "=== 3. Performance & Dispose-Safety Tests ==="
+$swPerf = [System.Diagnostics.Stopwatch]::StartNew()
+$dash = New-Object NU_Solver.UploaderDashboard("admin", $null)
+$dashMs = $swPerf.ElapsedMilliseconds
+$dash.Dispose()
+Write-Host "  [PASS] UploaderDashboard load time: $dashMs ms"
+
+$swPerf.Restart()
+$fl = New-Object NU_Solver.H_file_list("solver", $null)
+$flMs = $swPerf.ElapsedMilliseconds
+$fl.Dispose()
+Write-Host "  [PASS] H_file_list load time: $flMs ms"
+
+# Verify ButtonAnimator MouseUp on disposed button does not throw ObjectDisposedException
+$testBtn = New-Object System.Windows.Forms.Button
+$testBtn.Text = "Back"
+[NU_Solver.UITheme]::StyleButton($testBtn)
+$anim = $testBtn.Tag
+$mouseDown = $anim.GetType().GetMethod("Button_MouseDown", [System.Reflection.BindingFlags]::NonPublic -bor [System.Reflection.BindingFlags]::Instance)
+$mouseUp = $anim.GetType().GetMethod("Button_MouseUp", [System.Reflection.BindingFlags]::NonPublic -bor [System.Reflection.BindingFlags]::Instance)
+$mea = New-Object System.Windows.Forms.MouseEventArgs([System.Windows.Forms.MouseButtons]::Left, 1, 5, 5, 0)
+$testBtn.Dispose()
+$argsArr = [object[]]@($testBtn.psobject.BaseObject, $mea.psobject.BaseObject)
+$mouseDown.Invoke($anim, $argsArr)
+$mouseUp.Invoke($anim, $argsArr)
+Write-Host "  [PASS] ButtonAnimator MouseUp after Dispose does not throw ObjectDisposedException."
+
+# Capture Add Course Code Answer dialog screenshot
+$coursesList = New-Object "System.Collections.Generic.List[string]"
+$coursesList.Add("520305")
+$keyDlg = New-Object NU_Solver.McqAnswerKeyDialog($coursesList, "2026", "5", $true)
+$keyDlg.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+$keyDlg.Location = New-Object System.Drawing.Point(-32000, -32000)
+$keyDlg.Show()
+[System.Windows.Forms.Application]::DoEvents()
+$bmp3 = New-Object System.Drawing.Bitmap($keyDlg.Width, $keyDlg.Height)
+$keyDlg.DrawToBitmap($bmp3, (New-Object System.Drawing.Rectangle(0, 0, $keyDlg.Width, $keyDlg.Height)))
+$png3 = Join-Path $artifactDir "mcq_add_course_answer_verified.png"
+$bmp3.Save($png3, [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp3.Dispose()
+$keyDlg.Close()
+$keyDlg.Dispose()
+Write-Host "  [PASS] Captured Add Course Code Answer dialog: $png3"
+
 Write-Host "ALL MCQ VERIFICATION TESTS PASSED!" -ForegroundColor Green

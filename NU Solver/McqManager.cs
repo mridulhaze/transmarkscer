@@ -49,26 +49,45 @@ namespace NU_Solver
 
     public static class McqManager
     {
-        public static void EnsureMcqSchema(SqlConnection con)
+        private static readonly HashSet<string> _verifiedSchemas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object _schemaLock = new object();
+
+        public static void EnsureMcqSchema(SqlConnection con, bool force = false)
         {
             if (con == null) return;
 
+            string cacheKey = (con.DataSource ?? "") + "|" + (con.Database ?? "");
+            if (!force)
+            {
+                lock (_schemaLock)
+                {
+                    if (_verifiedSchemas.Contains(cacheKey)) return;
+                }
+            }
+
             string ddl = @"
-IF EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[H_file_list]') AND type in (N'U'))
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[mcq_file_list]') AND type in (N'U'))
 BEGIN
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'H_file_list' AND COLUMN_NAME = 'exm_code')
-        ALTER TABLE [dbo].[H_file_list] ADD [exm_code] varchar(10) NULL;
-
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'H_file_list' AND COLUMN_NAME = 'exm_year')
-        ALTER TABLE [dbo].[H_file_list] ADD [exm_year] varchar(4) NULL;
-
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'H_file_list' AND COLUMN_NAME = 'file_type')
-        ALTER TABLE [dbo].[H_file_list] ADD [file_type] varchar(20) NULL;
+    CREATE TABLE [dbo].[mcq_file_list] (
+        [file_name] varchar(30) NOT NULL PRIMARY KEY,
+        [solver_name] varchar(20) NULL,
+        [solve_status] varchar(15) NULL,
+        [start_date] date NULL,
+        [end_date] date NULL,
+        [solver_comments] varchar(255) NULL,
+        [pap_code] varchar(6) NULL,
+        [insert_date] datetime NULL,
+        [rows] int NULL,
+        [corrected_rows] int NULL,
+        [master_file] varchar(255) NULL,
+        [exm_code] varchar(6) NULL,
+        [exm_year] varchar(4) NULL
+    );
 END
 
-IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[htemp_mcq_format]') AND type in (N'U'))
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[MCQ_solving]') AND type in (N'U'))
 BEGIN
-    CREATE TABLE [dbo].[htemp_mcq_format] (
+    CREATE TABLE [dbo].[MCQ_solving] (
         [id] bigint NOT NULL IDENTITY(1,1) PRIMARY KEY,
         [sl] varchar(10) NULL,
         [filename] varchar(255) NULL,
@@ -107,32 +126,15 @@ BEGIN
         [last_update] datetime NULL
     );
 END
-ELSE
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_MCQ_solving_filename' AND object_id = OBJECT_ID(N'[dbo].[MCQ_solving]'))
 BEGIN
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'htemp_mcq_format' AND COLUMN_NAME = 'id')
-        ALTER TABLE [dbo].[htemp_mcq_format] ADD [id] bigint NOT NULL IDENTITY(1,1);
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'htemp_mcq_format' AND COLUMN_NAME = 'roll_no')
-        ALTER TABLE [dbo].[htemp_mcq_format] ADD [roll_no] varchar(50) NULL;
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'htemp_mcq_format' AND COLUMN_NAME = 'scanned_row')
-        ALTER TABLE [dbo].[htemp_mcq_format] ADD [scanned_row] varchar(160) NULL;
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'htemp_mcq_format' AND COLUMN_NAME = 'err_dscr')
-        ALTER TABLE [dbo].[htemp_mcq_format] ADD [err_dscr] varchar(255) NULL;
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'htemp_mcq_format' AND COLUMN_NAME = 'solver')
-        ALTER TABLE [dbo].[htemp_mcq_format] ADD [solver] varchar(50) NULL;
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'htemp_mcq_format' AND COLUMN_NAME = 'updates')
-        ALTER TABLE [dbo].[htemp_mcq_format] ADD [updates] varchar(1024) NULL;
-    IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'htemp_mcq_format' AND COLUMN_NAME = 'last_update')
-        ALTER TABLE [dbo].[htemp_mcq_format] ADD [last_update] datetime NULL;
+    CREATE INDEX [IX_MCQ_solving_filename] ON [dbo].[MCQ_solving] ([filename] ASC);
 END
 
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_htemp_mcq_format_filename' AND object_id = OBJECT_ID(N'[dbo].[htemp_mcq_format]'))
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[mcq_answer]') AND type in (N'U'))
 BEGIN
-    CREATE INDEX [IX_htemp_mcq_format_filename] ON [dbo].[htemp_mcq_format] ([filename] ASC);
-END
-
-IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[htemp_mcq_ans]') AND type in (N'U'))
-BEGIN
-    CREATE TABLE [dbo].[htemp_mcq_ans] (
+    CREATE TABLE [dbo].[mcq_answer] (
         [course_code] varchar(255) NOT NULL,
         [SEMESTER] varchar(255) NULL,
         [exam_year] varchar(255) NOT NULL,
@@ -157,7 +159,7 @@ BEGIN
         [mca19] varchar(255) NULL,
         [mca20] varchar(255) NULL,
         [mark] int NULL,
-        CONSTRAINT [PK_htemp_mcq_ans] PRIMARY KEY ([course_code], [exam_year])
+        CONSTRAINT [PK_mcq_answer] PRIMARY KEY ([course_code], [exam_year])
     );
 END
 
@@ -201,6 +203,11 @@ END";
                 cmd.CommandTimeout = 60;
                 cmd.ExecuteNonQuery();
             }
+
+            lock (_schemaLock)
+            {
+                _verifiedSchemas.Add(cacheKey);
+            }
         }
 
         public static bool IsMcqFile(string filename)
@@ -226,16 +233,15 @@ END";
             try
             {
                 EnsureMcqSchema(con);
-                using (SqlCommand cmd = new SqlCommand("SELECT ISNULL(file_type, '') FROM dbo.H_file_list WHERE file_name = @fn", con))
+                using (SqlCommand cmd = new SqlCommand("SELECT TOP 1 1 FROM dbo.mcq_file_list WHERE file_name = @fn", con))
                 {
                     cmd.Parameters.AddWithValue("@fn", filename);
                     object res = cmd.ExecuteScalar();
-                    if (res != null && string.Equals(res.ToString().Trim(), "MCQ", StringComparison.OrdinalIgnoreCase))
+                    if (res != null && res != DBNull.Value)
                         return true;
                 }
 
-                // Fallback: check if filename exists in htemp_mcq_format
-                using (SqlCommand cmd2 = new SqlCommand("SELECT TOP 1 1 FROM dbo.htemp_mcq_format WHERE filename = @fn", con))
+                using (SqlCommand cmd2 = new SqlCommand("SELECT TOP 1 1 FROM dbo.MCQ_solving WHERE filename = @fn", con))
                 {
                     cmd2.Parameters.AddWithValue("@fn", filename);
                     object res2 = cmd2.ExecuteScalar();
@@ -266,7 +272,6 @@ END";
             row.Year = string.IsNullOrEmpty(year) ? row.ExmYear : year.Trim();
             row.ScannedRow = line.Length > 160 ? line.Substring(0, 160) : line;
 
-            // 0..9 (10 chars): serial e.g. 0000000001 -> "1"
             string rawSl = line.Substring(0, 10).Trim();
             long parsedSl;
             if (long.TryParse(rawSl, out parsedSl) && parsedSl > 0)
@@ -278,16 +283,10 @@ END";
                 row.Sl = lineNumber.ToString();
             }
 
-            // 10..15 (6 chars): course_code
             row.CourseCode = line.Substring(10, 6).Replace(' ', '*');
-
-            // 16..22 (7 chars): roll_no
             row.RollNo = line.Substring(16, 7).Replace(' ', '*');
-
-            // 23..33 (11 chars): reg_no
             row.RegNo = line.Substring(23, 11).Replace(' ', '*');
 
-            // 34..53 (20 chars): mca1..mca20
             string ansBlock = line.Substring(34, 20);
             for (int i = 0; i < 20; i++)
             {
@@ -298,7 +297,6 @@ END";
                     row.Mcas[i] = char.ToUpperInvariant(ch).ToString();
             }
 
-            // 54..57 (4 chars): col_code (e.g. 9999)
             if (line.Length >= 58)
             {
                 row.ColCode = line.Substring(54, 4).Replace(' ', '*');
@@ -380,7 +378,7 @@ END";
             string sql = @"SELECT course_code, SEMESTER, exam_year,
                 mca1, mca2, mca3, mca4, mca5, mca6, mca7, mca8, mca9, mca10,
                 mca11, mca12, mca13, mca14, mca15, mca16, mca17, mca18, mca19, mca20, mark
-                FROM dbo.htemp_mcq_ans";
+                FROM dbo.mcq_answer";
 
             using (SqlCommand cmd = new SqlCommand(sql, con))
             using (SqlDataReader rdr = cmd.ExecuteReader())
@@ -429,9 +427,9 @@ END";
             EnsureMcqSchema(con);
 
             string sql = @"
-IF EXISTS (SELECT 1 FROM dbo.htemp_mcq_ans WHERE course_code = @cc AND exam_year = @ey)
+IF EXISTS (SELECT 1 FROM dbo.mcq_answer WHERE course_code = @cc AND exam_year = @ey)
 BEGIN
-    UPDATE dbo.htemp_mcq_ans
+    UPDATE dbo.mcq_answer
     SET SEMESTER = @sem, mark = @mk,
         mca1=@m1, mca2=@m2, mca3=@m3, mca4=@m4, mca5=@m5,
         mca6=@m6, mca7=@m7, mca8=@m8, mca9=@m9, mca10=@m10,
@@ -441,7 +439,7 @@ BEGIN
 END
 ELSE
 BEGIN
-    INSERT INTO dbo.htemp_mcq_ans (
+    INSERT INTO dbo.mcq_answer (
         course_code, SEMESTER, exam_year,
         mca1, mca2, mca3, mca4, mca5, mca6, mca7, mca8, mca9, mca10,
         mca11, mca12, mca13, mca14, mca15, mca16, mca17, mca18, mca19, mca20, mark
@@ -566,7 +564,6 @@ END";
                 }
             }
 
-            // Pick majority valid 6-digit course code for H_file_list.pap_code
             int bestCount = 0;
             foreach (var kv in courseFreq)
             {
@@ -584,14 +581,12 @@ END";
                 EnsureMcqSchema(con);
                 Dictionary<string, McqAnswerKey> answerKeys = LoadAnswerKeys(con);
 
-                // Clean previous rows for re-upload
-                using (SqlCommand cmdDel = new SqlCommand("DELETE FROM dbo.htemp_mcq_format WHERE filename = @fn", con))
+                using (SqlCommand cmdDel = new SqlCommand("DELETE FROM dbo.MCQ_solving WHERE filename = @fn", con))
                 {
                     cmdDel.Parameters.AddWithValue("@fn", safeFileName);
                     cmdDel.ExecuteNonQuery();
                 }
 
-                // Build DataTable for fast SqlBulkCopy
                 DataTable dt = BuildUploadDataTable();
                 foreach (McqParsedRow pr in parsedRows)
                 {
@@ -634,19 +629,19 @@ END";
                     dt.Rows.Add(dr);
                 }
 
-                // Upsert H_file_list with file_type = 'MCQ'
+                // Upsert dbo.mcq_file_list (dedicated table for MCQ solving)
                 string upsertSql = @"
-IF EXISTS (SELECT 1 FROM dbo.H_file_list WHERE file_name = @fn)
+IF EXISTS (SELECT 1 FROM dbo.mcq_file_list WHERE file_name = @fn)
 BEGIN
-    UPDATE dbo.H_file_list
-    SET pap_code = @pc, exm_code = @ec, exm_year = @ey, file_type = 'MCQ',
+    UPDATE dbo.mcq_file_list
+    SET pap_code = @pc, exm_code = @ec, exm_year = @ey,
         insert_date = CURRENT_TIMESTAMP, solve_status = 'PENDING', rows = @rc
     WHERE file_name = @fn;
 END
 ELSE
 BEGIN
-    INSERT INTO dbo.H_file_list (file_name, pap_code, exm_code, exm_year, file_type, insert_date, solve_status, rows)
-    VALUES (@fn, @pc, @ec, @ey, 'MCQ', CURRENT_TIMESTAMP, 'PENDING', @rc);
+    INSERT INTO dbo.mcq_file_list (file_name, pap_code, exm_code, exm_year, insert_date, solve_status, rows)
+    VALUES (@fn, @pc, @ec, @ey, CURRENT_TIMESTAMP, 'PENDING', @rc);
 END";
                 using (SqlCommand cmdUp = new SqlCommand(upsertSql, con))
                 {
@@ -662,7 +657,7 @@ END";
                 {
                     using (SqlBulkCopy bulkCopy = new SqlBulkCopy(con))
                     {
-                        bulkCopy.DestinationTableName = "dbo.htemp_mcq_format";
+                        bulkCopy.DestinationTableName = "dbo.MCQ_solving";
                         bulkCopy.BulkCopyTimeout = 180;
                         bulkCopy.BatchSize = 5000;
 
@@ -690,7 +685,7 @@ END";
             string selSql = @"SELECT id, course_code, exm_year,
                 mca1, mca2, mca3, mca4, mca5, mca6, mca7, mca8, mca9, mca10,
                 mca11, mca12, mca13, mca14, mca15, mca16, mca17, mca18, mca19, mca20
-                FROM dbo.htemp_mcq_format WHERE filename = @fn";
+                FROM dbo.MCQ_solving WHERE filename = @fn";
             using (SqlCommand cmdSel = new SqlCommand(selSql, con))
             {
                 cmdSel.Parameters.AddWithValue("@fn", filename);
@@ -701,7 +696,7 @@ END";
             }
 
             int updated = 0;
-            using (SqlCommand cmdUpd = new SqlCommand("UPDATE dbo.htemp_mcq_format SET mark = @mk WHERE id = @id", con))
+            using (SqlCommand cmdUpd = new SqlCommand("UPDATE dbo.MCQ_solving SET mark = @mk WHERE id = @id", con))
             {
                 cmdUpd.Parameters.Add("@mk", SqlDbType.Int);
                 cmdUpd.Parameters.Add("@id", SqlDbType.BigInt);
@@ -740,7 +735,7 @@ END";
             EnsureMcqSchema(con);
 
             string delSql = string.IsNullOrEmpty(filenameFilter)
-                ? "DELETE FROM dbo.mcq WHERE filename IN (SELECT DISTINCT filename FROM dbo.htemp_mcq_format)"
+                ? "DELETE FROM dbo.mcq WHERE filename IN (SELECT DISTINCT filename FROM dbo.MCQ_solving)"
                 : "DELETE FROM dbo.mcq WHERE filename = @fn";
 
             using (SqlCommand cmdDel = new SqlCommand(delSql, con))
@@ -761,7 +756,7 @@ SELECT
     mca1, mca2, mca3, mca4, mca5, mca6, mca7, mca8, mca9, mca10,
     mca11, mca12, mca13, mca14, mca15, mca16, mca17, mca18, mca19, mca20,
     CASE WHEN mark IS NULL THEN NULL ELSE CAST(mark AS nvarchar(50)) END
-FROM dbo.htemp_mcq_format";
+FROM dbo.MCQ_solving";
 
             if (!string.IsNullOrEmpty(filenameFilter))
                 insSql += " WHERE filename = @fn";
@@ -786,7 +781,7 @@ FROM dbo.htemp_mcq_format";
                     mca1, mca2, mca3, mca4, mca5, mca6, mca7, mca8, mca9, mca10,
                     mca11, mca12, mca13, mca14, mca15, mca16, mca17, mca18, mca19, mca20,
                     mark, err_dscr, solver
-                    FROM dbo.htemp_mcq_format";
+                    FROM dbo.MCQ_solving";
 
                 if (!string.IsNullOrEmpty(fileNameFilter))
                 {
