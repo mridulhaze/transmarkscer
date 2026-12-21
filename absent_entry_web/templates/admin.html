@@ -10,7 +10,7 @@
   <header class="topbar">
     <div>
       <div class="topbar-title">Admin Control Panel</div>
-      <div class="topbar-sub">Configure Database, mtemp Table, Filter Mode &amp; Monitor College Progress</div>
+      <div class="topbar-sub">Database, Data Load Query, Multi-User Locks &amp; Progress</div>
     </div>
     <div class="topbar-actions">
       <a href="/" class="btn btn-sm btn-topbar">Open Operator View</a>
@@ -19,10 +19,10 @@
   </header>
 
   <main class="container">
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;">
-      <!-- SQL SERVER & TABLE CONFIG -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:16px;">
+      <!-- SQL SERVER, TABLE & DATA LOAD QUERY -->
       <div class="card">
-        <div class="card-title">1. Database &amp; mtemp Table Configuration</div>
+        <div class="card-title">1. Database &amp; Data Load Query</div>
         <div style="display:flex;flex-direction:column;gap:10px;">
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
             <div>
@@ -53,7 +53,7 @@
               </select>
             </div>
             <div>
-              <label style="font-size:11px;font-weight:700;color:var(--muted);">mtemp Table</label>
+              <label style="font-size:11px;font-weight:700;color:var(--muted);">Target Table (for Updates)</label>
               <select id="cfgTable" style="width:100%;">
                 <option value="{{ cfg.table_name }}">{{ cfg.table_name }}</option>
               </select>
@@ -61,12 +61,23 @@
           </div>
 
           <div>
-            <label style="font-size:11px;font-weight:700;color:var(--muted);">Active Operator Filter Mode</label>
-            <select id="cfgFilter" style="width:100%;">
+            <label style="font-size:11px;font-weight:700;color:var(--muted);">Data Load Mode</label>
+            <select id="cfgFilter" style="width:100%;" onchange="toggleCustomSqlBox()">
               {% for k, label in filter_modes.items() %}
                 <option value="{{ k }}" {% if cfg.filter_mode == k %}selected{% endif %}>{{ label }}</option>
               {% endfor %}
             </select>
+          </div>
+
+          <div id="customSqlBox" style="display:{{ 'block' if cfg.filter_mode == 'custom_sql' else 'none' }};">
+            <label style="font-size:11px;font-weight:700;color:var(--muted);">
+              Custom SQL SELECT Query (must include <code>col_code</code>, <code>reg_no</code>; optional <code>c_code</code>, <code>pap_code</code>, <code>form_sl</code>)
+            </label>
+            <textarea id="cfgCustomSql" rows="6" style="width:100%;font-family:Consolas,monospace;font-size:12px;padding:8px;border:1px solid #CBD5E1;border-radius:8px;" placeholder="SELECT col_code, c_code, reg_no, pap_code, MAX(ISNULL(form_sl,'')) AS form_sl FROM dbo.mtemp_bedhons_1y2s_24 WHERE (marks1 = '-999' OR marks1 IS NULL) AND (status != 'abs' OR status IS NULL) GROUP BY col_code, c_code, reg_no, pap_code">{{ cfg.custom_sql }}</textarea>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:6px;">
+              <button class="btn btn-outline btn-sm" onclick="testCustomQuery()">Test Query</button>
+              <span id="queryTestStatus" style="font-size:12px;color:var(--muted);"></span>
+            </div>
           </div>
 
           <div>
@@ -75,14 +86,14 @@
           </div>
 
           <div style="display:flex;gap:10px;align-items:center;margin-top:4px;">
-            <button class="btn btn-primary" onclick="saveSettings()">Save &amp; Apply to Operator View</button>
+            <button class="btn btn-primary" onclick="saveSettings()">Save &amp; Apply</button>
           </div>
         </div>
       </div>
 
       <!-- REPORTS, PRINT & SECURITY -->
       <div class="card">
-        <div class="card-title">2. Reports, Print Sheet &amp; Security</div>
+        <div class="card-title">2. Reports, Print Sheet &amp; Multi-User Controls</div>
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
             <a href="/api/admin/export.csv" target="_blank" class="btn btn-outline">Export Full CSV</a>
@@ -103,17 +114,18 @@
             </div>
           </div>
 
-          <div>
-            <button class="btn btn-danger btn-sm" onclick="resetProgress('')">Reset All College Resume Bookmarks</button>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button class="btn btn-warning btn-sm" onclick="unlockCollege('')">Unlock All Colleges</button>
+            <button class="btn btn-danger btn-sm" onclick="resetProgress('')">Reset All Resume Bookmarks</button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- COLLEGE PROGRESS MONITOR -->
+    <!-- COLLEGE PROGRESS & ACTIVE LOCKS -->
     <div class="card">
       <div class="card-title">
-        <span>3. College-Wise Progress Monitor</span>
+        <span>3. Multi-User Locks &amp; College Progress</span>
         <button class="btn btn-outline btn-sm" onclick="loadState()">Refresh</button>
       </div>
       <div id="adminConnErr" style="display:none;color:var(--error);margin-bottom:10px;font-size:13px;"></div>
@@ -121,12 +133,12 @@
         <table class="grid">
           <thead>
             <tr>
-              <th>College Code</th>
-              <th>Total Rows</th>
+              <th>College</th>
+              <th>Total</th>
               <th>Entered</th>
               <th>Missing</th>
-              <th>Bookmark Status</th>
-              <th>Last Activity</th>
+              <th>Active Lock (User)</th>
+              <th>Last Saved</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -144,7 +156,12 @@
       el.textContent = msg;
       el.className = "toast " + (isErr ? "err" : "ok");
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.className = "toast"; }, 2400);
+      window._toastTimer = setTimeout(() => { el.className = "toast"; }, 2600);
+    }
+
+    function toggleCustomSqlBox() {
+      const mode = document.getElementById("cfgFilter").value;
+      document.getElementById("customSqlBox").style.display = (mode === "custom_sql") ? "block" : "none";
     }
 
     async function testConn() {
@@ -166,6 +183,28 @@
       } else {
         status.style.color = "var(--error)";
         status.textContent = data.error || "Failed";
+      }
+    }
+
+    async function testCustomQuery() {
+      const st = document.getElementById("queryTestStatus");
+      st.style.color = "var(--muted)";
+      st.textContent = "Testing query...";
+      const res = await fetch("/api/admin/test-query", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          database_name: document.getElementById("cfgDb").value,
+          custom_sql: document.getElementById("cfgCustomSql").value
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        st.style.color = "var(--success)";
+        st.textContent = `Valid! ${data.total_rows} rows across ${data.total_colleges} colleges.`;
+      } else {
+        st.style.color = "var(--error)";
+        st.textContent = data.error || "Invalid query";
       }
     }
 
@@ -212,6 +251,7 @@
           database_name: document.getElementById("cfgDb").value,
           table_name: document.getElementById("cfgTable").value,
           filter_mode: document.getElementById("cfgFilter").value,
+          custom_sql: document.getElementById("cfgCustomSql").value,
           heading: document.getElementById("cfgHeading").value
         })
       });
@@ -239,8 +279,18 @@
       }
     }
 
+    async function unlockCollege(colCode) {
+      await fetch("/api/admin/unlock-college", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ col_code: colCode })
+      });
+      showToast(colCode ? `Unlocked College ${colCode}.` : "Unlocked all colleges.");
+      loadState();
+    }
+
     async function resetProgress(colCode) {
-      const msg = colCode ? `Reset bookmark for College ${colCode}?` : "Reset ALL college resume bookmarks for this table?";
+      const msg = colCode ? `Reset bookmark for College ${colCode}?` : "Reset ALL college resume bookmarks?";
       if (!confirm(msg)) return;
       await fetch("/api/admin/reset-progress", {
         method: "POST",
@@ -265,15 +315,22 @@
       tbody.innerHTML = "";
       for (const c of (data.colleges || [])) {
         const tr = document.createElement("tr");
+        const lockHtml = c.locked_by
+          ? `<span class="badge" style="background:#FEE2E2;color:#991B1B;">🔒 ${c.locked_by}</span>`
+          : `<span class="badge badge-muted">Free</span>`;
+        const lastInfo = c.last_operator
+          ? `${c.last_operator} @ Row ${c.last_row_index + 1}`
+          : (c.updated_at || '-');
         tr.innerHTML = `
           <td><strong>${c.col_code}</strong></td>
           <td>${c.total_rows}</td>
           <td style="color:var(--success);font-weight:600;">${c.entered_rows}</td>
           <td style="color:var(--warning);font-weight:600;">${c.missing_rows}</td>
-          <td>${c.progress_status} ${c.last_reg_no ? `(Reg ${c.last_reg_no})` : ''}</td>
-          <td>${c.updated_at || '-'}</td>
-          <td>
-            <button class="btn btn-outline btn-sm" onclick="resetProgress('${c.col_code}')">Reset Bookmark</button>
+          <td>${lockHtml}</td>
+          <td style="font-size:12px;">${lastInfo}</td>
+          <td style="display:flex;gap:6px;">
+            ${c.locked_by ? `<button class="btn btn-warning btn-sm" onclick="unlockCollege('${c.col_code}')">Unlock</button>` : ''}
+            <button class="btn btn-outline btn-sm" onclick="resetProgress('${c.col_code}')">Reset</button>
           </td>
         `;
         tbody.appendChild(tr);

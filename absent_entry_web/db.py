@@ -4,11 +4,12 @@ import io
 import os
 import re
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 import pyodbc
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_DB_PATH = os.path.join(BASE_DIR, "state.db")
+LOCK_TTL_MINUTES = 15
 
 FILTER_MODES = {
     "grouped_abs": "Absent / Wanting (Grouped: Col, Center, Reg, Paper)",
@@ -16,6 +17,7 @@ FILTER_MODES = {
     "abs_only": "Absent / Wanting Only (All Rows)",
     "missing_fsl": "Missing Form SL Only",
     "all_top1000": "All Records (Top 1000)",
+    "custom_sql": "Custom SQL Query (Admin Defined)",
 }
 
 
@@ -54,6 +56,7 @@ def init_state_db():
                 heading TEXT NOT NULL,
                 ems_present_only INTEGER NOT NULL DEFAULT 0,
                 lock_operator_view INTEGER NOT NULL DEFAULT 1,
+                custom_sql TEXT NOT NULL DEFAULT '',
                 admin_password_hash TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -72,11 +75,34 @@ def init_state_db():
                 status TEXT NOT NULL DEFAULT 'in_progress',
                 entered_count INTEGER NOT NULL DEFAULT 0,
                 total_count INTEGER NOT NULL DEFAULT 0,
+                last_operator TEXT DEFAULT '',
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (database_name, table_name, filter_mode, col_code)
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS college_locks (
+                database_name TEXT NOT NULL,
+                table_name TEXT NOT NULL,
+                filter_mode TEXT NOT NULL,
+                col_code TEXT NOT NULL,
+                operator_name TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                locked_at TEXT NOT NULL,
+                heartbeat_at TEXT NOT NULL,
+                PRIMARY KEY (database_name, table_name, filter_mode, col_code)
+            )
+            """
+        )
+        # Lightweight migrations for existing state.db
+        s_cols = {r[1] for r in conn.execute("PRAGMA table_info(settings)").fetchall()}
+        if "custom_sql" not in s_cols:
+            conn.execute("ALTER TABLE settings ADD COLUMN custom_sql TEXT NOT NULL DEFAULT ''")
+        p_cols = {r[1] for r in conn.execute("PRAGMA table_info(college_progress)").fetchall()}
+        if "last_operator" not in p_cols:
+            conn.execute("ALTER TABLE college_progress ADD COLUMN last_operator TEXT DEFAULT ''")
         row = conn.execute("SELECT id FROM settings WHERE id = 1").fetchone()
         if not row:
             conn.execute(
@@ -122,6 +148,7 @@ def update_settings(updates: dict):
         "heading",
         "ems_present_only",
         "lock_operator_view",
+        "custom_sql",
         "admin_password_hash",
     }
     fields = []
@@ -261,61 +288,81 @@ def build_where_clause(filter_mode: str, cols: set, col_code: str = None):
     return where_sql, params
 
 
-def get_colleges_summary(cfg: dict, db_name: str, table_name: str, filter_mode: str) -> list:
-    quoted = quote_schema_table(table_name)
+def strip_outer_order_by(sql_text: str) -> str:
+    """Strip trailing semicolon and top-level ORDER BY so SQL Server allows wrapping in a CTE/subquery."""
+    cleaned = (sql_text or "").strip().rstrip(";").strip()
+    if not cleaned:
+        return ""
+    depth = 0
+    in_single = False
+    last_order_pos = -1
+    i = 0
+    n = len(cleaned)
+    while i < n:
+        ch = cleaned[i]
+        if ch == "'":
+            in_single = not in_single
+        elif not in_single:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+            elif depth == 0 and cleaned[i : i + 5].lower() == "order":
+                prev_ok = (i == 0) or not (cleaned[i - 1].isalnum() or cleaned[i - 1] == "_")
+                m = re.match(r"order\s+by\b", cleaned[i:], re.IGNORECASE)
+                if prev_ok and m:
+                    last_order_pos = i
+        i += 1
+    if last_order_pos != -1:
+        return cleaned[:last_order_pos].strip()
+    return cleaned
+
+
+def test_custom_query(cfg: dict, db_name: str, custom_sql: str) -> dict:
+    base_sql = strip_outer_order_by(custom_sql)
+    if not base_sql:
+        return {"ok": False, "error": "Query cannot be empty."}
+    if not re.match(r"^\s*(SELECT|WITH)\b", base_sql, re.IGNORECASE):
+        return {"ok": False, "error": "Only SELECT / WITH queries are allowed."}
     with get_sql_conn(cfg, db_name) as conn:
-        cols = get_table_columns(conn, table_name)
-        if "col_code" not in cols:
-            return []
+        cur = conn.cursor()
+        cur.execute(f"SELECT TOP 1 * FROM ({base_sql}) AS q")
+        cols = [d[0].lower() for d in (cur.description or [])]
+        missing = [req for req in ("col_code", "reg_no") if req not in cols]
+        if missing:
+            return {
+                "ok": False,
+                "error": f"Query must return columns: {', '.join(missing)}. Found: {', '.join(cols)}",
+            }
+        cur.execute(f"SELECT COUNT(*), COUNT(DISTINCT col_code) FROM ({base_sql}) AS q")
+        cnt_row = cur.fetchone()
+        return {
+            "ok": True,
+            "total_rows": int(cnt_row[0] or 0),
+            "total_colleges": int(cnt_row[1] or 0),
+            "columns": cols,
+        }
 
-        where_sql, params = build_where_clause(filter_mode, cols)
-        has_fsl = "form_sl" in cols
-        has_status = "status" in cols
-        is_grouped = filter_mode in ("grouped_abs", "grouped_ems")
 
-        if is_grouped:
-            group_cols = ["LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50))))"]
-            if "c_code" in cols:
-                group_cols.append("LTRIM(RTRIM(CAST(ISNULL(c_code,'') AS NVARCHAR(50))))")
-            if "reg_no" in cols:
-                group_cols.append("LTRIM(RTRIM(CAST(reg_no AS NVARCHAR(50))))")
-            if "pap_code" in cols:
-                group_cols.append("LTRIM(RTRIM(CAST(pap_code AS NVARCHAR(50))))")
-
-            fsl_agg = "MAX(LTRIM(RTRIM(ISNULL(CAST(form_sl AS NVARCHAR(50)), ''))))" if has_fsl else "''"
-            sql = f"""
-                SELECT
-                    t.col_code,
-                    COUNT(*) AS total_rows,
-                    SUM(CASE WHEN t.form_sl <> '' THEN 1 ELSE 0 END) AS entered_rows,
-                    SUM(CASE WHEN t.form_sl = '' THEN 1 ELSE 0 END) AS missing_rows,
-                    0 AS abs_rows
-                FROM (
-                    SELECT
-                        LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50)))) AS col_code,
-                        {fsl_agg} AS form_sl
-                    FROM {quoted}
-                    {where_sql}
-                    GROUP BY {', '.join(group_cols)}
-                ) t
-                GROUP BY t.col_code
-                ORDER BY t.col_code
-            """
-        else:
+def get_colleges_summary(cfg: dict, db_name: str, table_name: str, filter_mode: str) -> list:
+    custom_sql = (cfg.get("custom_sql") or "").strip()
+    with get_sql_conn(cfg, db_name) as conn:
+        if filter_mode == "custom_sql" and custom_sql:
+            base_sql = strip_outer_order_by(custom_sql)
+            cur = conn.cursor()
+            cur.execute(f"SELECT TOP 0 * FROM ({base_sql}) AS q")
+            q_cols = {d[0].lower() for d in (cur.description or [])}
+            has_fsl = "form_sl" in q_cols or "sl_no" in q_cols
+            fsl_col = "form_sl" if "form_sl" in q_cols else ("sl_no" if "sl_no" in q_cols else "''")
             fsl_expr = (
-                "SUM(CASE WHEN form_sl IS NOT NULL AND LTRIM(RTRIM(CAST(form_sl AS NVARCHAR(50)))) <> '' THEN 1 ELSE 0 END)"
+                f"SUM(CASE WHEN {fsl_col} IS NOT NULL AND LTRIM(RTRIM(CAST({fsl_col} AS NVARCHAR(50)))) <> '' THEN 1 ELSE 0 END)"
                 if has_fsl
                 else "0"
             )
             miss_expr = (
-                "SUM(CASE WHEN form_sl IS NULL OR LTRIM(RTRIM(CAST(form_sl AS NVARCHAR(50)))) = '' THEN 1 ELSE 0 END)"
+                f"SUM(CASE WHEN {fsl_col} IS NULL OR LTRIM(RTRIM(CAST({fsl_col} AS NVARCHAR(50)))) = '' THEN 1 ELSE 0 END)"
                 if has_fsl
                 else "COUNT(*)"
-            )
-            abs_expr = (
-                "SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(CAST(status AS NVARCHAR(20)), '')))) = 'abs' THEN 1 ELSE 0 END)"
-                if has_status
-                else "0"
             )
             sql = f"""
                 SELECT
@@ -323,22 +370,92 @@ def get_colleges_summary(cfg: dict, db_name: str, table_name: str, filter_mode: 
                     COUNT(*) AS total_rows,
                     {fsl_expr} AS entered_rows,
                     {miss_expr} AS missing_rows,
-                    {abs_expr} AS abs_rows
-                FROM {quoted}
-                {where_sql}
+                    0 AS abs_rows
+                FROM ({base_sql}) AS q
                 GROUP BY LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50))))
                 ORDER BY col_code
             """
+            cur.execute(sql)
+            rows = cur.fetchall()
+        else:
+            quoted = quote_schema_table(table_name)
+            cols = get_table_columns(conn, table_name)
+            if "col_code" not in cols:
+                return []
 
-        cur = conn.cursor()
-        cur.execute(sql, params)
-        rows = cur.fetchall()
+            where_sql, params = build_where_clause(filter_mode, cols)
+            has_fsl = "form_sl" in cols
+            has_status = "status" in cols
+            is_grouped = filter_mode in ("grouped_abs", "grouped_ems")
+
+            if is_grouped:
+                group_cols = ["LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50))))"]
+                if "c_code" in cols:
+                    group_cols.append("LTRIM(RTRIM(CAST(ISNULL(c_code,'') AS NVARCHAR(50))))")
+                if "reg_no" in cols:
+                    group_cols.append("LTRIM(RTRIM(CAST(reg_no AS NVARCHAR(50))))")
+                if "pap_code" in cols:
+                    group_cols.append("LTRIM(RTRIM(CAST(pap_code AS NVARCHAR(50))))")
+
+                fsl_agg = "MAX(LTRIM(RTRIM(ISNULL(CAST(form_sl AS NVARCHAR(50)), ''))))" if has_fsl else "''"
+                sql = f"""
+                    SELECT
+                        t.col_code,
+                        COUNT(*) AS total_rows,
+                        SUM(CASE WHEN t.form_sl <> '' THEN 1 ELSE 0 END) AS entered_rows,
+                        SUM(CASE WHEN t.form_sl = '' THEN 1 ELSE 0 END) AS missing_rows,
+                        0 AS abs_rows
+                    FROM (
+                        SELECT
+                            LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50)))) AS col_code,
+                            {fsl_agg} AS form_sl
+                        FROM {quoted}
+                        {where_sql}
+                        GROUP BY {', '.join(group_cols)}
+                    ) t
+                    GROUP BY t.col_code
+                    ORDER BY t.col_code
+                """
+            else:
+                fsl_expr = (
+                    "SUM(CASE WHEN form_sl IS NOT NULL AND LTRIM(RTRIM(CAST(form_sl AS NVARCHAR(50)))) <> '' THEN 1 ELSE 0 END)"
+                    if has_fsl
+                    else "0"
+                )
+                miss_expr = (
+                    "SUM(CASE WHEN form_sl IS NULL OR LTRIM(RTRIM(CAST(form_sl AS NVARCHAR(50)))) = '' THEN 1 ELSE 0 END)"
+                    if has_fsl
+                    else "COUNT(*)"
+                )
+                abs_expr = (
+                    "SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(CAST(status AS NVARCHAR(20)), '')))) = 'abs' THEN 1 ELSE 0 END)"
+                    if has_status
+                    else "0"
+                )
+                sql = f"""
+                    SELECT
+                        LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50)))) AS col_code,
+                        COUNT(*) AS total_rows,
+                        {fsl_expr} AS entered_rows,
+                        {miss_expr} AS missing_rows,
+                        {abs_expr} AS abs_rows
+                    FROM {quoted}
+                    {where_sql}
+                    GROUP BY LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50))))
+                    ORDER BY col_code
+                """
+
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            rows = cur.fetchall()
 
     progress_map = get_progress_map(db_name, table_name, filter_mode)
+    locks_map = get_locks_map(db_name, table_name, filter_mode)
     result = []
     for r in rows:
         cc = (r[0] or "").strip()
         prog = progress_map.get(cc, {})
+        lock = locks_map.get(cc)
         total = int(r[1] or 0)
         entered = int(r[2] or 0)
         missing = int(r[3] or 0)
@@ -354,71 +471,108 @@ def get_colleges_summary(cfg: dict, db_name: str, table_name: str, filter_mode: 
                 "last_row_index": prog.get("last_row_index", 0),
                 "last_reg_no": prog.get("last_reg_no", ""),
                 "last_pap_code": prog.get("last_pap_code", ""),
+                "last_operator": prog.get("last_operator", ""),
                 "updated_at": prog.get("updated_at", ""),
+                "locked_by": lock["operator_name"] if lock else "",
+                "locked_session": lock["session_id"] if lock else "",
+                "locked_at": lock["locked_at"] if lock else "",
             }
         )
     return result
 
 
 def get_college_rows(cfg: dict, db_name: str, table_name: str, filter_mode: str, col_code: str) -> list:
-    quoted = quote_schema_table(table_name)
+    custom_sql = (cfg.get("custom_sql") or "").strip()
     with get_sql_conn(cfg, db_name) as conn:
-        cols = get_table_columns(conn, table_name)
-        where_sql, params = build_where_clause(filter_mode, cols, col_code=col_code)
-        is_grouped = filter_mode in ("grouped_abs", "grouped_ems")
-
-        c_col = "LTRIM(RTRIM(ISNULL(CAST(c_code AS NVARCHAR(50)), '')))" if "c_code" in cols else "''"
-        reg_col = "LTRIM(RTRIM(ISNULL(CAST(reg_no AS NVARCHAR(50)), '')))" if "reg_no" in cols else "''"
-        pap_col = "LTRIM(RTRIM(ISNULL(CAST(pap_code AS NVARCHAR(50)), '')))" if "pap_code" in cols else "''"
-        col_col = "LTRIM(RTRIM(ISNULL(CAST(col_code AS NVARCHAR(50)), '')))" if "col_code" in cols else "''"
-        fsl_col = "LTRIM(RTRIM(ISNULL(CAST(form_sl AS NVARCHAR(50)), '')))" if "form_sl" in cols else "''"
-
-        if is_grouped:
-            group_by = [col_col, c_col, reg_col, pap_col]
-            group_by = [g for g in group_by if g != "''"]
-            fsl_agg = f"MAX({fsl_col})" if "form_sl" in cols else "''"
-            ems_agg = "MAX(ISNULL(CAST(ems_present AS NVARCHAR(10)), ''))" if "ems_present" in cols else "''"
-            order_by = f"{col_col}, {reg_col}, {pap_col}" if ("reg_no" in cols and "pap_code" in cols) else col_col
+        if filter_mode == "custom_sql" and custom_sql:
+            base_sql = strip_outer_order_by(custom_sql)
+            cur = conn.cursor()
+            cur.execute(f"SELECT TOP 0 * FROM ({base_sql}) AS q")
+            q_cols = {d[0].lower() for d in (cur.description or [])}
+            c_expr = "LTRIM(RTRIM(ISNULL(CAST(c_code AS NVARCHAR(50)), '')))" if "c_code" in q_cols else "''"
+            reg_expr = "LTRIM(RTRIM(ISNULL(CAST(reg_no AS NVARCHAR(50)), '')))" if "reg_no" in q_cols else "''"
+            pap_expr = "LTRIM(RTRIM(ISNULL(CAST(pap_code AS NVARCHAR(50)), '')))" if "pap_code" in q_cols else "''"
+            col_expr = "LTRIM(RTRIM(ISNULL(CAST(col_code AS NVARCHAR(50)), '')))"
+            fsl_src = "form_sl" if "form_sl" in q_cols else ("sl_no" if "sl_no" in q_cols else None)
+            fsl_expr = f"LTRIM(RTRIM(ISNULL(CAST({fsl_src} AS NVARCHAR(50)), '')))" if fsl_src else "''"
+            st_expr = "LTRIM(RTRIM(ISNULL(CAST(status AS NVARCHAR(20)), '')))" if "status" in q_cols else "''"
+            mk_expr = "ISNULL(CAST(marks1 AS NVARCHAR(20)), '')" if "marks1" in q_cols else "''"
+            ems_expr = "ISNULL(CAST(ems_present AS NVARCHAR(10)), '')" if "ems_present" in q_cols else "''"
+            order_by = f"{col_expr}, {reg_expr}, {pap_expr}" if ("reg_no" in q_cols and "pap_code" in q_cols) else col_expr
             sql = f"""
                 SELECT
-                    ROW_NUMBER() OVER (ORDER BY {col_col}, {c_col}, {reg_col}, {pap_col}) AS [no],
-                    {col_col} AS col_code,
-                    {c_col} AS c_code,
-                    {reg_col} AS reg_no,
-                    {pap_col} AS pap_code,
-                    {fsl_agg} AS form_sl,
-                    '' AS status,
-                    '' AS marks1,
-                    {ems_agg} AS ems_present
-                FROM {quoted}
-                {where_sql}
-                GROUP BY {', '.join(group_by)}
-                ORDER BY {order_by}
-            """
-        else:
-            top_clause = "TOP 1000 " if filter_mode == "all_top1000" else ""
-            status_col = "LTRIM(RTRIM(ISNULL(CAST(status AS NVARCHAR(20)), '')))" if "status" in cols else "''"
-            marks_col = "ISNULL(CAST(marks1 AS NVARCHAR(20)), '')" if "marks1" in cols else "''"
-            ems_col = "ISNULL(CAST(ems_present AS NVARCHAR(10)), '')" if "ems_present" in cols else "''"
-            order_by = f"{col_col}, {reg_col}, {pap_col}" if ("reg_no" in cols and "pap_code" in cols) else col_col
-            sql = f"""
-                SELECT {top_clause}
                     ROW_NUMBER() OVER (ORDER BY {order_by}) AS [no],
-                    {col_col} AS col_code,
-                    {c_col} AS c_code,
-                    {reg_col} AS reg_no,
-                    {pap_col} AS pap_code,
-                    {fsl_col} AS form_sl,
-                    {status_col} AS status,
-                    {marks_col} AS marks1,
-                    {ems_col} AS ems_present
-                FROM {quoted}
-                {where_sql}
+                    {col_expr} AS col_code,
+                    {c_expr} AS c_code,
+                    {reg_expr} AS reg_no,
+                    {pap_expr} AS pap_code,
+                    {fsl_expr} AS form_sl,
+                    {st_expr} AS status,
+                    {mk_expr} AS marks1,
+                    {ems_expr} AS ems_present
+                FROM ({base_sql}) AS q
+                WHERE LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50)))) = ?
                 ORDER BY {order_by}
             """
+            cur.execute(sql, [col_code.strip()])
+        else:
+            quoted = quote_schema_table(table_name)
+            cols = get_table_columns(conn, table_name)
+            where_sql, params = build_where_clause(filter_mode, cols, col_code=col_code)
+            is_grouped = filter_mode in ("grouped_abs", "grouped_ems")
 
-        cur = conn.cursor()
-        cur.execute(sql, params)
+            c_col = "LTRIM(RTRIM(ISNULL(CAST(c_code AS NVARCHAR(50)), '')))" if "c_code" in cols else "''"
+            reg_col = "LTRIM(RTRIM(ISNULL(CAST(reg_no AS NVARCHAR(50)), '')))" if "reg_no" in cols else "''"
+            pap_col = "LTRIM(RTRIM(ISNULL(CAST(pap_code AS NVARCHAR(50)), '')))" if "pap_code" in cols else "''"
+            col_col = "LTRIM(RTRIM(ISNULL(CAST(col_code AS NVARCHAR(50)), '')))" if "col_code" in cols else "''"
+            fsl_col = "LTRIM(RTRIM(ISNULL(CAST(form_sl AS NVARCHAR(50)), '')))" if "form_sl" in cols else "''"
+
+            if is_grouped:
+                group_by = [col_col, c_col, reg_col, pap_col]
+                group_by = [g for g in group_by if g != "''"]
+                fsl_agg = f"MAX({fsl_col})" if "form_sl" in cols else "''"
+                ems_agg = "MAX(ISNULL(CAST(ems_present AS NVARCHAR(10)), ''))" if "ems_present" in cols else "''"
+                order_by = f"{col_col}, {reg_col}, {pap_col}" if ("reg_no" in cols and "pap_code" in cols) else col_col
+                sql = f"""
+                    SELECT
+                        ROW_NUMBER() OVER (ORDER BY {col_col}, {c_col}, {reg_col}, {pap_col}) AS [no],
+                        {col_col} AS col_code,
+                        {c_col} AS c_code,
+                        {reg_col} AS reg_no,
+                        {pap_col} AS pap_code,
+                        {fsl_agg} AS form_sl,
+                        '' AS status,
+                        '' AS marks1,
+                        {ems_agg} AS ems_present
+                    FROM {quoted}
+                    {where_sql}
+                    GROUP BY {', '.join(group_by)}
+                    ORDER BY {order_by}
+                """
+            else:
+                top_clause = "TOP 1000 " if filter_mode == "all_top1000" else ""
+                status_col = "LTRIM(RTRIM(ISNULL(CAST(status AS NVARCHAR(20)), '')))" if "status" in cols else "''"
+                marks_col = "ISNULL(CAST(marks1 AS NVARCHAR(20)), '')" if "marks1" in cols else "''"
+                ems_col = "ISNULL(CAST(ems_present AS NVARCHAR(10)), '')" if "ems_present" in cols else "''"
+                order_by = f"{col_col}, {reg_col}, {pap_col}" if ("reg_no" in cols and "pap_code" in cols) else col_col
+                sql = f"""
+                    SELECT {top_clause}
+                        ROW_NUMBER() OVER (ORDER BY {order_by}) AS [no],
+                        {col_col} AS col_code,
+                        {c_col} AS c_code,
+                        {reg_col} AS reg_no,
+                        {pap_col} AS pap_code,
+                        {fsl_col} AS form_sl,
+                        {status_col} AS status,
+                        {marks_col} AS marks1,
+                        {ems_col} AS ems_present
+                    FROM {quoted}
+                    {where_sql}
+                    ORDER BY {order_by}
+                """
+
+            cur = conn.cursor()
+            cur.execute(sql, params)
         out = []
         for idx, r in enumerate(cur.fetchall()):
             out.append(
@@ -438,27 +592,56 @@ def get_college_rows(cfg: dict, db_name: str, table_name: str, filter_mode: str,
         return out
 
 
-def save_form_sl(cfg: dict, db_name: str, table_name: str, reg_no: str, pap_code: str, form_sl: str, col_code: str = None) -> int:
+def save_form_sl(
+    cfg: dict,
+    db_name: str,
+    table_name: str,
+    reg_no: str,
+    pap_code: str,
+    form_sl: str,
+    col_code: str = None,
+    expected_form_sl: str = None,
+    force: bool = False,
+) -> dict:
     quoted = quote_schema_table(table_name)
     with get_sql_conn(cfg, db_name) as conn:
         cols = get_table_columns(conn, table_name)
         if "form_sl" not in cols:
             raise ValueError("Selected table does not have a form_sl column.")
         where_parts = ["LTRIM(RTRIM(CAST(reg_no AS NVARCHAR(50)))) = ?"]
-        params = [None if not form_sl.strip() else form_sl.strip(), reg_no.strip()]
+        where_params = [reg_no.strip()]
         if pap_code and "pap_code" in cols:
             where_parts.append("LTRIM(RTRIM(CAST(pap_code AS NVARCHAR(50)))) = ?")
-            params.append(pap_code.strip())
+            where_params.append(pap_code.strip())
         if col_code and "col_code" in cols:
             where_parts.append("LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50)))) = ?")
-            params.append(col_code.strip())
+            where_params.append(col_code.strip())
 
-        sql = f"UPDATE {quoted} SET [form_sl] = ? WHERE {' AND '.join(where_parts)}"
+        where_clause = " AND ".join(where_parts)
         cur = conn.cursor()
-        cur.execute(sql, params)
+
+        # Optimistic concurrency check: prevent silent overwrite if another user modified this row
+        if expected_form_sl is not None and not force:
+            cur.execute(
+                f"SELECT MAX(LTRIM(RTRIM(ISNULL(CAST([form_sl] AS NVARCHAR(50)), '')))) FROM {quoted} WHERE {where_clause}",
+                where_params,
+            )
+            row = cur.fetchone()
+            current_db_val = (row[0] or "").strip() if row else ""
+            if current_db_val != expected_form_sl.strip():
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "current_form_sl": current_db_val,
+                    "affected": 0,
+                }
+
+        new_val = None if not form_sl.strip() else form_sl.strip()
+        sql = f"UPDATE {quoted} SET [form_sl] = ? WHERE {where_clause}"
+        cur.execute(sql, [new_val] + where_params)
         affected = cur.rowcount
         conn.commit()
-        return affected
+        return {"ok": True, "conflict": False, "affected": affected}
 
 
 def update_absent_status(cfg: dict, db_name: str, table_name: str, items: list, mark_absent: bool) -> int:
@@ -525,6 +708,7 @@ def upsert_college_progress(
     status: str,
     entered_count: int = 0,
     total_count: int = 0,
+    last_operator: str = "",
 ):
     init_state_db()
     now = datetime.now().isoformat(timespec="seconds")
@@ -534,8 +718,8 @@ def upsert_college_progress(
             INSERT INTO college_progress (
                 database_name, table_name, filter_mode, col_code,
                 last_reg_no, last_pap_code, last_row_index, status,
-                entered_count, total_count, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                entered_count, total_count, last_operator, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(database_name, table_name, filter_mode, col_code) DO UPDATE SET
                 last_reg_no = excluded.last_reg_no,
                 last_pap_code = excluded.last_pap_code,
@@ -543,6 +727,7 @@ def upsert_college_progress(
                 status = excluded.status,
                 entered_count = CASE WHEN excluded.total_count > 0 THEN excluded.entered_count ELSE college_progress.entered_count END,
                 total_count = CASE WHEN excluded.total_count > 0 THEN excluded.total_count ELSE college_progress.total_count END,
+                last_operator = CASE WHEN excluded.last_operator <> '' THEN excluded.last_operator ELSE college_progress.last_operator END,
                 updated_at = excluded.updated_at
             """,
             (
@@ -556,9 +741,115 @@ def upsert_college_progress(
                 status,
                 int(entered_count),
                 int(total_count),
+                last_operator,
                 now,
             ),
         )
+        conn.commit()
+
+
+def _prune_expired_locks(conn):
+    cutoff = (datetime.now() - timedelta(minutes=LOCK_TTL_MINUTES)).isoformat(timespec="seconds")
+    conn.execute("DELETE FROM college_locks WHERE heartbeat_at < ?", (cutoff,))
+
+
+def get_locks_map(db_name: str, table_name: str, filter_mode: str) -> dict:
+    init_state_db()
+    with get_sqlite_conn() as conn:
+        _prune_expired_locks(conn)
+        conn.commit()
+        rows = conn.execute(
+            """
+            SELECT * FROM college_locks
+            WHERE database_name = ? AND table_name = ? AND filter_mode = ?
+            """,
+            (db_name, table_name, filter_mode),
+        ).fetchall()
+        return {r["col_code"]: dict(r) for r in rows}
+
+
+def claim_college_lock(
+    db_name: str, table_name: str, filter_mode: str, col_code: str, operator_name: str, session_id: str
+) -> dict:
+    init_state_db()
+    now = datetime.now().isoformat(timespec="seconds")
+    with get_sqlite_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _prune_expired_locks(conn)
+        existing = conn.execute(
+            """
+            SELECT operator_name, session_id, locked_at FROM college_locks
+            WHERE database_name = ? AND table_name = ? AND filter_mode = ? AND col_code = ?
+            """,
+            (db_name, table_name, filter_mode, col_code),
+        ).fetchone()
+        if existing and existing["session_id"] != session_id:
+            conn.commit()
+            return {
+                "ok": False,
+                "locked_by": existing["operator_name"],
+                "locked_at": existing["locked_at"],
+            }
+        conn.execute(
+            """
+            INSERT INTO college_locks (
+                database_name, table_name, filter_mode, col_code,
+                operator_name, session_id, locked_at, heartbeat_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(database_name, table_name, filter_mode, col_code) DO UPDATE SET
+                operator_name = excluded.operator_name,
+                session_id = excluded.session_id,
+                heartbeat_at = excluded.heartbeat_at
+            """,
+            (db_name, table_name, filter_mode, col_code, operator_name, session_id, now, now),
+        )
+        conn.commit()
+        return {"ok": True}
+
+
+def heartbeat_college_lock(db_name: str, table_name: str, filter_mode: str, col_code: str, session_id: str):
+    init_state_db()
+    now = datetime.now().isoformat(timespec="seconds")
+    with get_sqlite_conn() as conn:
+        conn.execute(
+            """
+            UPDATE college_locks SET heartbeat_at = ?
+            WHERE database_name = ? AND table_name = ? AND filter_mode = ? AND col_code = ? AND session_id = ?
+            """,
+            (now, db_name, table_name, filter_mode, col_code, session_id),
+        )
+        conn.commit()
+
+
+def release_college_lock(
+    db_name: str, table_name: str, filter_mode: str, col_code: str = None, session_id: str = None
+):
+    init_state_db()
+    with get_sqlite_conn() as conn:
+        if col_code and session_id:
+            conn.execute(
+                """
+                DELETE FROM college_locks
+                WHERE database_name = ? AND table_name = ? AND filter_mode = ? AND col_code = ? AND session_id = ?
+                """,
+                (db_name, table_name, filter_mode, col_code, session_id),
+            )
+        elif col_code:
+            conn.execute(
+                """
+                DELETE FROM college_locks
+                WHERE database_name = ? AND table_name = ? AND filter_mode = ? AND col_code = ?
+                """,
+                (db_name, table_name, filter_mode, col_code),
+            )
+        else:
+            conn.execute(
+                """
+                DELETE FROM college_locks
+                WHERE database_name = ? AND table_name = ? AND filter_mode = ?
+                """,
+                (db_name, table_name, filter_mode),
+            )
         conn.commit()
 
 
@@ -585,53 +876,64 @@ def reset_college_progress(db_name: str, table_name: str, filter_mode: str, col_
 
 
 def export_csv_bytes(cfg: dict, db_name: str, table_name: str, filter_mode: str, col_code: str = None) -> bytes:
-    quoted = quote_schema_table(table_name)
+    custom_sql = (cfg.get("custom_sql") or "").strip()
     with get_sql_conn(cfg, db_name) as conn:
-        cols = get_table_columns(conn, table_name)
-        where_sql, params = build_where_clause(filter_mode, cols, col_code=col_code)
-        is_grouped = filter_mode in ("grouped_abs", "grouped_ems")
-
-        c_col = "LTRIM(RTRIM(ISNULL(CAST(c_code AS NVARCHAR(50)), '')))" if "c_code" in cols else "''"
-        reg_col = "LTRIM(RTRIM(ISNULL(CAST(reg_no AS NVARCHAR(50)), '')))" if "reg_no" in cols else "''"
-        pap_col = "LTRIM(RTRIM(ISNULL(CAST(pap_code AS NVARCHAR(50)), '')))" if "pap_code" in cols else "''"
-        col_col = "LTRIM(RTRIM(ISNULL(CAST(col_code AS NVARCHAR(50)), '')))" if "col_code" in cols else "''"
-        fsl_col = "LTRIM(RTRIM(ISNULL(CAST(form_sl AS NVARCHAR(50)), '')))" if "form_sl" in cols else "''"
-
-        if is_grouped:
-            group_by = [col_col, c_col, reg_col, pap_col]
-            group_by = [g for g in group_by if g != "''"]
-            fsl_agg = f"MAX({fsl_col})" if "form_sl" in cols else "''"
-            sql = f"""
-                SELECT
-                    ROW_NUMBER() OVER (ORDER BY {col_col}, {c_col}, {reg_col}, {pap_col}) AS [no],
-                    {col_col} AS col_code,
-                    {c_col} AS c_code,
-                    {reg_col} AS reg_no,
-                    {pap_col} AS pap_code,
-                    {fsl_agg} AS form_sl
-                FROM {quoted}
-                {where_sql}
-                GROUP BY {', '.join(group_by)}
-                ORDER BY {col_col}, {reg_col}, {pap_col}
-            """
-        else:
-            top_clause = "TOP 1000 " if filter_mode == "all_top1000" else ""
-            status_col = "LTRIM(RTRIM(ISNULL(CAST(status AS NVARCHAR(20)), '')))" if "status" in cols else "''"
-            sql = f"""
-                SELECT {top_clause}
-                    {col_col} AS col_code,
-                    {c_col} AS c_code,
-                    {reg_col} AS reg_no,
-                    {pap_col} AS pap_code,
-                    {fsl_col} AS form_sl,
-                    {status_col} AS status
-                FROM {quoted}
-                {where_sql}
-                ORDER BY {col_col}, {reg_col}, {pap_col}
-            """
-
         cur = conn.cursor()
-        cur.execute(sql, params)
+        if filter_mode == "custom_sql" and custom_sql:
+            base_sql = strip_outer_order_by(custom_sql)
+            if col_code:
+                cur.execute(
+                    f"SELECT * FROM ({base_sql}) AS q WHERE LTRIM(RTRIM(CAST(col_code AS NVARCHAR(50)))) = ?",
+                    [col_code.strip()],
+                )
+            else:
+                cur.execute(f"SELECT * FROM ({base_sql}) AS q")
+        else:
+            quoted = quote_schema_table(table_name)
+            cols = get_table_columns(conn, table_name)
+            where_sql, params = build_where_clause(filter_mode, cols, col_code=col_code)
+            is_grouped = filter_mode in ("grouped_abs", "grouped_ems")
+
+            c_col = "LTRIM(RTRIM(ISNULL(CAST(c_code AS NVARCHAR(50)), '')))" if "c_code" in cols else "''"
+            reg_col = "LTRIM(RTRIM(ISNULL(CAST(reg_no AS NVARCHAR(50)), '')))" if "reg_no" in cols else "''"
+            pap_col = "LTRIM(RTRIM(ISNULL(CAST(pap_code AS NVARCHAR(50)), '')))" if "pap_code" in cols else "''"
+            col_col = "LTRIM(RTRIM(ISNULL(CAST(col_code AS NVARCHAR(50)), '')))" if "col_code" in cols else "''"
+            fsl_col = "LTRIM(RTRIM(ISNULL(CAST(form_sl AS NVARCHAR(50)), '')))" if "form_sl" in cols else "''"
+
+            if is_grouped:
+                group_by = [col_col, c_col, reg_col, pap_col]
+                group_by = [g for g in group_by if g != "''"]
+                fsl_agg = f"MAX({fsl_col})" if "form_sl" in cols else "''"
+                sql = f"""
+                    SELECT
+                        ROW_NUMBER() OVER (ORDER BY {col_col}, {c_col}, {reg_col}, {pap_col}) AS [no],
+                        {col_col} AS col_code,
+                        {c_col} AS c_code,
+                        {reg_col} AS reg_no,
+                        {pap_col} AS pap_code,
+                        {fsl_agg} AS form_sl
+                    FROM {quoted}
+                    {where_sql}
+                    GROUP BY {', '.join(group_by)}
+                    ORDER BY {col_col}, {reg_col}, {pap_col}
+                """
+            else:
+                top_clause = "TOP 1000 " if filter_mode == "all_top1000" else ""
+                status_col = "LTRIM(RTRIM(ISNULL(CAST(status AS NVARCHAR(20)), '')))" if "status" in cols else "''"
+                sql = f"""
+                    SELECT {top_clause}
+                        {col_col} AS col_code,
+                        {c_col} AS c_code,
+                        {reg_col} AS reg_no,
+                        {pap_col} AS pap_code,
+                        {fsl_col} AS form_sl,
+                        {status_col} AS status
+                    FROM {quoted}
+                    {where_sql}
+                    ORDER BY {col_col}, {reg_col}, {pap_col}
+                """
+
+            cur.execute(sql, params)
         headers = [d[0] for d in cur.description]
         buf = io.StringIO()
         writer = csv.writer(buf)

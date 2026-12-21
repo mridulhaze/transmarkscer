@@ -13,16 +13,34 @@
       <div class="topbar-sub" id="jobSubtitle">{{ heading }} &bull; {{ filter_label }}</div>
     </div>
     <div class="topbar-actions">
-      <a href="/admin" class="btn btn-sm btn-topbar">Admin Control Panel</a>
+      <span id="opBadge" style="font-size:13px;opacity:0.95;display:{{ 'inline' if operator_name else 'none' }};">
+        User: <strong id="opNameLabel">{{ operator_name }}</strong>
+        <button class="btn btn-sm btn-topbar" style="margin-left:6px;padding:2px 8px;" onclick="changeOperator()">Switch</button>
+      </span>
+      <a href="/admin" class="btn btn-sm btn-topbar">Admin Panel</a>
     </div>
   </header>
 
   <main class="container">
+    <!-- STEP 0: SIMPLE OPERATOR NAME -->
+    <section id="operatorLoginView" style="display:{{ 'none' if operator_name else 'block' }};max-width:420px;margin:50px auto;">
+      <div class="card">
+        <div class="card-title">Enter Your Name to Start</div>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <input type="text" id="opNameInput" placeholder="e.g. Rahim / Karim" autofocus />
+          <button class="btn btn-primary" style="justify-content:center;" onclick="submitOperatorName()">Continue to Colleges</button>
+          <div style="font-size:12px;color:var(--muted);">
+            Your name locks the college you are working on so other users won't edit the same college at the same time.
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- VIEW 1: COLLEGE SELECTOR -->
-    <section id="collegeSelectView">
+    <section id="collegeSelectView" style="display:{{ 'block' if operator_name else 'none' }};">
       <div class="card">
         <div class="card-title">
-          <span>Select College to Start / Resume Absent Entry</span>
+          <span>Select College</span>
           <div style="display:flex;gap:8px;align-items:center;">
             <input type="text" id="collegeSearch" placeholder="Search College Code..." style="width:190px;" />
             <button class="btn btn-outline btn-sm" onclick="loadColleges()">Refresh</button>
@@ -37,7 +55,7 @@
     <section id="entryWorkspace" style="display:none;">
       <div class="card" style="padding:12px 18px;">
         <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
-          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
             <span class="badge badge-info" style="font-size:13px;padding:5px 12px;">College: <strong id="activeColBadge"></strong></span>
             <span class="badge badge-muted" id="statProgress">0 / 0 Entered</span>
             <span class="badge badge-warn" id="statMissing">0 Missing</span>
@@ -82,10 +100,10 @@
           <button class="btn btn-primary" onclick="saveFastAndNext()">Save &amp; Next (Enter)</button>
           <button class="btn btn-outline" onclick="moveRelative(-1)">Prev (Shift+Enter)</button>
           <button class="btn btn-outline" onclick="jumpNextMissing()">Next Missing (F2)</button>
-          <button class="btn btn-danger" onclick="markCurrentAbsent(true)">Mark Absent (Alt+A)</button>
-          <button class="btn btn-outline" onclick="markCurrentAbsent(false)">Clear Absent (Alt+C)</button>
+          <button class="btn btn-danger" onclick="markCurrentAbsent(true)">Absent (Alt+A)</button>
+          <button class="btn btn-outline" onclick="markCurrentAbsent(false)">Clear Abs (Alt+C)</button>
           <label style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;">
-            <input type="checkbox" id="chkAutoSkip" checked /> Auto-skip entered rows
+            <input type="checkbox" id="chkAutoSkip" checked /> Auto-skip entered
           </label>
         </div>
       </div>
@@ -102,7 +120,7 @@
             </select>
           </div>
           <div style="font-size:12px;color:var(--muted);">
-            Tip: Click any row to focus, or edit Form SL directly in the table.
+            Click any row to focus, or edit Form SL directly in the table.
           </div>
         </div>
         <div class="table-wrap">
@@ -127,20 +145,53 @@
   <div id="toast" class="toast"></div>
 
   <script>
+    let operatorName = {{ operator_name | tojson }};
     let colleges = [];
     let activeCollege = null;
     let rows = [];
     let activeIdx = 0;
+    let hbTimer = null;
 
     function showToast(msg, isErr = false) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.className = "toast " + (isErr ? "err" : "ok");
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.className = "toast"; }, 2200);
+      window._toastTimer = setTimeout(() => { el.className = "toast"; }, 2600);
+    }
+
+    async function submitOperatorName() {
+      const val = (document.getElementById("opNameInput").value || "").trim();
+      if (!val) { showToast("Please enter your name.", true); return; }
+      const res = await fetch("/api/operator/identify", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ operator_name: val })
+      });
+      const data = await res.json();
+      if (!data.ok) { showToast(data.error || "Failed", true); return; }
+      operatorName = data.operator_name;
+      document.getElementById("opNameLabel").textContent = operatorName;
+      document.getElementById("opBadge").style.display = "inline";
+      document.getElementById("operatorLoginView").style.display = "none";
+      document.getElementById("collegeSelectView").style.display = "block";
+      loadColleges();
+    }
+
+    document.getElementById("opNameInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); submitOperatorName(); }
+    });
+
+    function changeOperator() {
+      if (activeCollege) { saveAndCloseCollege(); }
+      document.getElementById("collegeSelectView").style.display = "none";
+      document.getElementById("operatorLoginView").style.display = "block";
+      document.getElementById("opNameInput").value = operatorName || "";
+      document.getElementById("opNameInput").focus();
     }
 
     async function loadColleges() {
+      if (!operatorName) return;
       const grid = document.getElementById("collegeGrid");
       const loading = document.getElementById("collegeLoading");
       loading.style.display = "block";
@@ -169,24 +220,35 @@
       for (const c of list) {
         const pct = c.total_rows > 0 ? Math.round((c.entered_rows / c.total_rows) * 100) : 0;
         const hasResume = c.progress_status === "saved_closed" || c.progress_status === "in_progress";
+        const lockedOther = c.locked_by && !c.locked_by_me;
         const card = document.createElement("div");
         card.className = "college-card";
+        if (lockedOther) card.style.opacity = "0.72";
+
+        let statusBadge = '<span class="badge badge-muted">New</span>';
+        if (lockedOther) {
+          statusBadge = `<span class="badge" style="background:#FEE2E2;color:#991B1B;">🔒 In use: ${escapeHtml(c.locked_by)}</span>`;
+        } else if (c.missing_rows === 0 && c.total_rows > 0) {
+          statusBadge = '<span class="badge badge-success">Done</span>';
+        } else if (hasResume) {
+          statusBadge = `<span class="badge badge-warn">Saved @ Row ${c.last_row_index + 1}</span>`;
+        }
+
         card.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
             <strong style="font-size:16px;">College ${c.col_code}</strong>
-            ${c.missing_rows === 0 && c.total_rows > 0
-              ? '<span class="badge badge-success">Done</span>'
-              : (hasResume ? `<span class="badge badge-warn">Saved @ Row ${c.last_row_index + 1}</span>` : '<span class="badge badge-muted">New</span>')}
+            ${statusBadge}
           </div>
           <div style="font-size:12px;color:var(--muted);">
             Entered: <strong>${c.entered_rows}</strong> / ${c.total_rows} &bull; Missing: <strong>${c.missing_rows}</strong>
           </div>
           <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
           <div style="display:flex;gap:8px;margin-top:4px;">
-            <button class="btn btn-primary btn-sm" style="flex:1;" onclick="openCollege('${c.col_code}', true)">
-              ${hasResume ? '▶ Resume' : '▶ Start Entry'}
-            </button>
-            ${hasResume ? `<button class="btn btn-outline btn-sm" onclick="openCollege('${c.col_code}', false)">New Start</button>` : ''}
+            ${lockedOther
+              ? `<button class="btn btn-outline btn-sm" style="flex:1;" disabled>Locked by ${escapeHtml(c.locked_by)}</button>`
+              : `<button class="btn btn-primary btn-sm" style="flex:1;" onclick="openCollege('${c.col_code}', true)">${hasResume ? '▶ Resume' : '▶ Start Entry'}</button>
+                 ${hasResume ? `<button class="btn btn-outline btn-sm" onclick="openCollege('${c.col_code}', false)">New Start</button>` : ''}`
+            }
           </div>
         `;
         grid.appendChild(card);
@@ -196,7 +258,6 @@
     document.getElementById("collegeSearch").addEventListener("input", renderColleges);
 
     async function openCollege(colCode, resume) {
-      activeCollege = colCode;
       if (!resume) {
         await fetch("/api/operator/progress/new-start", {
           method: "POST",
@@ -207,9 +268,11 @@
       const res = await fetch(`/api/operator/college/${encodeURIComponent(colCode)}/rows`);
       const data = await res.json();
       if (!data.ok) {
-        showToast(data.error || "Failed to load college rows", true);
+        showToast(data.error || "Cannot open college", true);
+        loadColleges();
         return;
       }
+      activeCollege = colCode;
       rows = data.rows || [];
       document.getElementById("collegeSelectView").style.display = "none";
       document.getElementById("entryWorkspace").style.display = "block";
@@ -228,6 +291,13 @@
         activeIdx = firstMissing >= 0 ? firstMissing : 0;
         document.getElementById("resumeIndicator").textContent = "Fresh Start";
       }
+
+      clearInterval(hbTimer);
+      hbTimer = setInterval(() => {
+        if (activeCollege) {
+          fetch(`/api/operator/college/${encodeURIComponent(activeCollege)}/heartbeat`, { method: "POST" });
+        }
+      }, 60000);
 
       updateStats();
       renderGrid();
@@ -285,8 +355,8 @@
         inp.addEventListener("keydown", async (ev) => {
           if (ev.key === "Enter") {
             ev.preventDefault();
-            await saveSpecificRow(r.idx, inp.value);
-            advanceNext(ev.shiftKey ? -1 : 1);
+            const ok = await saveSpecificRow(r.idx, inp.value);
+            if (ok) advanceNext(ev.shiftKey ? -1 : 1);
           }
         });
         inp.addEventListener("blur", async () => {
@@ -329,7 +399,7 @@
       }
     }
 
-    async function saveSpecificRow(idx, newVal) {
+    async function saveSpecificRow(idx, newVal, force = false) {
       const r = rows[idx];
       const fsl = (newVal || "").trim();
       const enteredCount = rows.filter((x, i) => i === idx ? fsl !== "" : (x.form_sl || "").trim() !== "").length;
@@ -341,12 +411,22 @@
           reg_no: r.reg_no,
           pap_code: r.pap_code,
           form_sl: fsl,
+          expected_form_sl: r.form_sl || "",
+          force: force,
           row_index: idx,
           entered_count: enteredCount,
           total_count: rows.length
         })
       });
       const data = await res.json();
+      if (res.status === 409 && data.conflict) {
+        r.form_sl = data.current_form_sl || "";
+        updateStats();
+        renderGrid();
+        focusRow(idx);
+        showToast(data.error, true);
+        return false;
+      }
       if (!data.ok) {
         showToast(data.error || "Save failed", true);
         return false;
@@ -405,6 +485,7 @@
 
     async function saveAndCloseCollege() {
       if (!activeCollege) return;
+      clearInterval(hbTimer);
       const r = rows[activeIdx] || {};
       const entered = rows.filter(x => (x.form_sl || "").trim() !== "").length;
       await fetch("/api/operator/progress/save-close", {
@@ -422,7 +503,7 @@
       activeCollege = null;
       document.getElementById("entryWorkspace").style.display = "none";
       document.getElementById("collegeSelectView").style.display = "block";
-      showToast("Progress saved! You can resume anytime.");
+      showToast("Progress saved & college unlocked!");
       loadColleges();
     }
 
@@ -432,6 +513,22 @@
       await openCollege(activeCollege, false);
       showToast("Started fresh from beginning of college.");
     }
+
+    window.addEventListener("beforeunload", () => {
+      if (activeCollege && navigator.sendBeacon) {
+        const r = rows[activeIdx] || {};
+        const entered = rows.filter(x => (x.form_sl || "").trim() !== "").length;
+        const blob = new Blob([JSON.stringify({
+          col_code: activeCollege,
+          last_reg_no: r.reg_no || "",
+          last_pap_code: r.pap_code || "",
+          last_row_index: activeIdx,
+          entered_count: entered,
+          total_count: rows.length
+        })], { type: "application/json" });
+        navigator.sendBeacon("/api/operator/progress/save-close", blob);
+      }
+    });
 
     document.getElementById("fastFormSl").addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -452,7 +549,7 @@
 
     document.getElementById("rowSearch").addEventListener("input", renderGrid);
 
-    loadColleges();
+    if (operatorName) loadColleges();
   </script>
 </body>
 </html>

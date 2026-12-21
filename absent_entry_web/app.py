@@ -1,4 +1,5 @@
 import os
+import uuid
 from functools import wraps
 from flask import Flask, jsonify, redirect, render_template, request, Response, session, url_for
 import db
@@ -6,6 +7,12 @@ import db
 app = Flask(__name__)
 app.secret_key = os.environ.get("ABSENT_WEB_SECRET", "nu-absent-entry-web-secret-2026")
 db.init_state_db()
+
+
+def get_operator_identity():
+    if not session.get("operator_sid"):
+        session["operator_sid"] = uuid.uuid4().hex[:12]
+    return (session.get("operator_name") or "").strip(), session["operator_sid"]
 
 
 def admin_required(fn):
@@ -23,12 +30,15 @@ def admin_required(fn):
 @app.route("/")
 def index():
     cfg = db.get_settings()
+    op_name, op_sid = get_operator_identity()
     return render_template(
         "index.html",
         heading=cfg["heading"],
         filter_label=db.FILTER_MODES.get(cfg["filter_mode"], cfg["filter_mode"]),
         table_name=cfg["table_name"],
         database_name=cfg["database_name"],
+        operator_name=op_name,
+        operator_sid=op_sid,
     )
 
 
@@ -60,9 +70,21 @@ def admin_panel():
 
 # -------------------- OPERATOR APIs --------------------
 
+@app.route("/api/operator/identify", methods=["POST"])
+def api_operator_identify():
+    data = request.get_json(silent=True) or {}
+    name = (data.get("operator_name") or "").strip()[:40]
+    if not name:
+        return jsonify({"ok": False, "error": "Please enter your name."}), 400
+    session["operator_name"] = name
+    _, sid = get_operator_identity()
+    return jsonify({"ok": True, "operator_name": name, "operator_sid": sid})
+
+
 @app.route("/api/operator/config")
 def api_operator_config():
     cfg = db.get_settings()
+    op_name, op_sid = get_operator_identity()
     return jsonify(
         {
             "ok": True,
@@ -71,6 +93,8 @@ def api_operator_config():
             "table_name": cfg["table_name"],
             "filter_mode": cfg["filter_mode"],
             "filter_label": db.FILTER_MODES.get(cfg["filter_mode"], cfg["filter_mode"]),
+            "operator_name": op_name,
+            "operator_sid": op_sid,
         }
     )
 
@@ -78,10 +102,13 @@ def api_operator_config():
 @app.route("/api/operator/colleges")
 def api_operator_colleges():
     cfg = db.get_settings()
+    _, op_sid = get_operator_identity()
     try:
         colleges = db.get_colleges_summary(
             cfg, cfg["database_name"], cfg["table_name"], cfg["filter_mode"]
         )
+        for c in colleges:
+            c["locked_by_me"] = bool(c.get("locked_session") and c["locked_session"] == op_sid)
         return jsonify({"ok": True, "colleges": colleges})
     except Exception as ex:
         return jsonify({"ok": False, "error": str(ex)}), 500
@@ -90,6 +117,23 @@ def api_operator_colleges():
 @app.route("/api/operator/college/<col_code>/rows")
 def api_operator_college_rows(col_code):
     cfg = db.get_settings()
+    op_name, op_sid = get_operator_identity()
+    if not op_name:
+        return jsonify({"ok": False, "error": "Please enter your operator name first."}), 400
+
+    lock_res = db.claim_college_lock(
+        cfg["database_name"], cfg["table_name"], cfg["filter_mode"], col_code, op_name, op_sid
+    )
+    if not lock_res["ok"]:
+        return jsonify(
+            {
+                "ok": False,
+                "locked": True,
+                "error": f"College {col_code} is currently being entered by {lock_res['locked_by']}.",
+                "locked_by": lock_res["locked_by"],
+            }
+        ), 409
+
     try:
         rows = db.get_college_rows(
             cfg, cfg["database_name"], cfg["table_name"], cfg["filter_mode"], col_code
@@ -102,14 +146,27 @@ def api_operator_college_rows(col_code):
         return jsonify({"ok": False, "error": str(ex)}), 500
 
 
+@app.route("/api/operator/college/<col_code>/heartbeat", methods=["POST"])
+def api_operator_heartbeat(col_code):
+    cfg = db.get_settings()
+    _, op_sid = get_operator_identity()
+    db.heartbeat_college_lock(
+        cfg["database_name"], cfg["table_name"], cfg["filter_mode"], col_code, op_sid
+    )
+    return jsonify({"ok": True})
+
+
 @app.route("/api/operator/save-row", methods=["POST"])
 def api_operator_save_row():
     cfg = db.get_settings()
+    op_name, op_sid = get_operator_identity()
     data = request.get_json(silent=True) or {}
     reg_no = (data.get("reg_no") or "").strip()
     pap_code = (data.get("pap_code") or "").strip()
     form_sl = (data.get("form_sl") or "").strip()
     col_code = (data.get("col_code") or "").strip()
+    expected_form_sl = data.get("expected_form_sl")
+    force = bool(data.get("force", False))
     row_index = int(data.get("row_index") or 0)
     entered_count = int(data.get("entered_count") or 0)
     total_count = int(data.get("total_count") or 0)
@@ -118,13 +175,34 @@ def api_operator_save_row():
         return jsonify({"ok": False, "error": "Registration number is required."}), 400
 
     try:
-        affected = db.save_form_sl(
-            cfg, cfg["database_name"], cfg["table_name"], reg_no, pap_code, form_sl, col_code or None
+        res = db.save_form_sl(
+            cfg,
+            cfg["database_name"],
+            cfg["table_name"],
+            reg_no,
+            pap_code,
+            form_sl,
+            col_code or None,
+            expected_form_sl=expected_form_sl,
+            force=force,
         )
-        if affected == 0:
+        if res.get("conflict"):
+            return jsonify(
+                {
+                    "ok": False,
+                    "conflict": True,
+                    "current_form_sl": res.get("current_form_sl", ""),
+                    "error": f"Conflict: Reg {reg_no} was already updated to '{res.get('current_form_sl', '')}' by another user.",
+                }
+            ), 409
+
+        if res.get("affected", 0) == 0:
             return jsonify({"ok": False, "error": f"No matching row for Reg {reg_no} / Paper {pap_code}."}), 404
 
         if col_code:
+            db.heartbeat_college_lock(
+                cfg["database_name"], cfg["table_name"], cfg["filter_mode"], col_code, op_sid
+            )
             status = "completed" if total_count > 0 and entered_count >= total_count else "in_progress"
             db.upsert_college_progress(
                 cfg["database_name"],
@@ -137,8 +215,9 @@ def api_operator_save_row():
                 status,
                 entered_count,
                 total_count,
+                last_operator=op_name,
             )
-        return jsonify({"ok": True, "affected": affected})
+        return jsonify({"ok": True, "affected": res["affected"]})
     except Exception as ex:
         return jsonify({"ok": False, "error": str(ex)}), 500
 
@@ -163,6 +242,7 @@ def api_operator_mark_absent():
 @app.route("/api/operator/progress/save-close", methods=["POST"])
 def api_operator_save_close():
     cfg = db.get_settings()
+    op_name, op_sid = get_operator_identity()
     data = request.get_json(silent=True) or {}
     col_code = (data.get("col_code") or "").strip()
     if not col_code:
@@ -178,6 +258,10 @@ def api_operator_save_close():
         "saved_closed",
         int(data.get("entered_count") or 0),
         int(data.get("total_count") or 0),
+        last_operator=op_name,
+    )
+    db.release_college_lock(
+        cfg["database_name"], cfg["table_name"], cfg["filter_mode"], col_code, op_sid
     )
     return jsonify({"ok": True})
 
@@ -267,6 +351,20 @@ def api_admin_test_conn():
         return jsonify({"ok": False, "error": str(ex)}), 400
 
 
+@app.route("/api/admin/test-query", methods=["POST"])
+@admin_required
+def api_admin_test_query():
+    cfg = db.get_settings()
+    data = request.get_json(silent=True) or {}
+    target_db = data.get("database_name") or cfg["database_name"]
+    custom_sql = data.get("custom_sql") or ""
+    try:
+        res = db.test_custom_query(cfg, target_db, custom_sql)
+        return jsonify(res), (200 if res["ok"] else 400)
+    except Exception as ex:
+        return jsonify({"ok": False, "error": str(ex)}), 400
+
+
 @app.route("/api/admin/databases")
 @admin_required
 def api_admin_databases():
@@ -295,7 +393,7 @@ def api_admin_tables():
 def api_admin_save_settings():
     data = request.get_json(silent=True) or {}
     updates = {}
-    for k in ("server", "uid", "pwd", "database_name", "table_name", "filter_mode", "heading"):
+    for k in ("server", "uid", "pwd", "database_name", "table_name", "filter_mode", "heading", "custom_sql"):
         if k in data and data[k] is not None:
             updates[k] = str(data[k]).strip()
     if "ems_present_only" in data:
@@ -315,6 +413,18 @@ def api_admin_reset_progress():
     col_code = (data.get("col_code") or "").strip() or None
     db.reset_college_progress(
         cfg["database_name"], cfg["table_name"], cfg["filter_mode"], col_code
+    )
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/unlock-college", methods=["POST"])
+@admin_required
+def api_admin_unlock_college():
+    cfg = db.get_settings()
+    data = request.get_json(silent=True) or {}
+    col_code = (data.get("col_code") or "").strip() or None
+    db.release_college_lock(
+        cfg["database_name"], cfg["table_name"], cfg["filter_mode"], col_code, None
     )
     return jsonify({"ok": True})
 
