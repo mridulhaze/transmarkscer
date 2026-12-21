@@ -288,6 +288,79 @@ def build_where_clause(filter_mode: str, cols: set, col_code: str = None):
     return where_sql, params
 
 
+def get_preset_sql(table_name: str, filter_mode: str) -> str:
+    quoted = quote_schema_table(table_name or "dbo.mtemp_bedhons_1y2s_24")
+    if filter_mode == "grouped_ems":
+        return (
+            f"SELECT\n"
+            f"    col_code,\n"
+            f"    c_code,\n"
+            f"    reg_no,\n"
+            f"    pap_code,\n"
+            f"    MAX(ISNULL(CAST(form_sl AS NVARCHAR(50)), '')) AS form_sl\n"
+            f"FROM {quoted}\n"
+            f"WHERE (marks1 = -999 OR marks1 IS NULL)\n"
+            f"  AND (status <> 'abs' OR status IS NULL)\n"
+            f"  AND ems_present = 'P'\n"
+            f"GROUP BY col_code, c_code, reg_no, pap_code\n"
+            f"ORDER BY col_code, reg_no, pap_code"
+        )
+    if filter_mode == "abs_only":
+        return (
+            f"SELECT\n"
+            f"    col_code,\n"
+            f"    c_code,\n"
+            f"    reg_no,\n"
+            f"    pap_code,\n"
+            f"    ISNULL(CAST(form_sl AS NVARCHAR(50)), '') AS form_sl,\n"
+            f"    ISNULL(CAST(status AS NVARCHAR(20)), '') AS status,\n"
+            f"    marks1\n"
+            f"FROM {quoted}\n"
+            f"WHERE (marks1 = -999 OR marks1 IS NULL)\n"
+            f"  AND (status <> 'abs' OR status IS NULL)\n"
+            f"ORDER BY col_code, reg_no, pap_code"
+        )
+    if filter_mode == "missing_fsl":
+        return (
+            f"SELECT\n"
+            f"    col_code,\n"
+            f"    c_code,\n"
+            f"    reg_no,\n"
+            f"    pap_code,\n"
+            f"    ISNULL(CAST(form_sl AS NVARCHAR(50)), '') AS form_sl,\n"
+            f"    ISNULL(CAST(status AS NVARCHAR(20)), '') AS status\n"
+            f"FROM {quoted}\n"
+            f"WHERE form_sl IS NULL OR LTRIM(RTRIM(CAST(form_sl AS NVARCHAR(50)))) = ''\n"
+            f"ORDER BY col_code, reg_no, pap_code"
+        )
+    if filter_mode == "all_top1000":
+        return (
+            f"SELECT TOP 1000\n"
+            f"    col_code,\n"
+            f"    c_code,\n"
+            f"    reg_no,\n"
+            f"    pap_code,\n"
+            f"    ISNULL(CAST(form_sl AS NVARCHAR(50)), '') AS form_sl,\n"
+            f"    ISNULL(CAST(status AS NVARCHAR(20)), '') AS status\n"
+            f"FROM {quoted}\n"
+            f"ORDER BY col_code, reg_no, pap_code"
+        )
+    # Default: grouped_abs
+    return (
+        f"SELECT\n"
+        f"    col_code,\n"
+        f"    c_code,\n"
+        f"    reg_no,\n"
+        f"    pap_code,\n"
+        f"    MAX(ISNULL(CAST(form_sl AS NVARCHAR(50)), '')) AS form_sl\n"
+        f"FROM {quoted}\n"
+        f"WHERE (marks1 = -999 OR marks1 IS NULL)\n"
+        f"  AND (status <> 'abs' OR status IS NULL)\n"
+        f"GROUP BY col_code, c_code, reg_no, pap_code\n"
+        f"ORDER BY col_code, reg_no, pap_code"
+    )
+
+
 def strip_outer_order_by(sql_text: str) -> str:
     """Strip trailing semicolon and top-level ORDER BY so SQL Server allows wrapping in a CTE/subquery."""
     cleaned = (sql_text or "").strip().rstrip(";").strip()

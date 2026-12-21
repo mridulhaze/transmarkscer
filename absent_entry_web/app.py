@@ -65,7 +65,12 @@ def admin_logout():
 @admin_required
 def admin_panel():
     cfg = db.get_settings()
-    return render_template("admin.html", cfg=cfg, filter_modes=db.FILTER_MODES)
+    initial_query = (
+        cfg["custom_sql"].strip()
+        if cfg["filter_mode"] == "custom_sql" and (cfg.get("custom_sql") or "").strip()
+        else db.get_preset_sql(cfg["table_name"], cfg["filter_mode"])
+    )
+    return render_template("admin.html", cfg=cfg, filter_modes=db.FILTER_MODES, initial_query=initial_query)
 
 
 # -------------------- OPERATOR APIs --------------------
@@ -317,6 +322,19 @@ def api_operator_print_html(col_code):
 
 
 # -------------------- ADMIN APIs --------------------
+
+@app.route("/api/admin/preset-query")
+@admin_required
+def api_admin_preset_query():
+    cfg = db.get_settings()
+    mode = request.args.get("mode") or cfg["filter_mode"]
+    table = request.args.get("table") or cfg["table_name"]
+    if mode == "custom_sql" and (cfg.get("custom_sql") or "").strip():
+        sql_text = cfg["custom_sql"]
+    else:
+        sql_text = db.get_preset_sql(table, mode)
+    return jsonify({"ok": True, "sql": sql_text})
+
 
 @app.route("/api/admin/state")
 @admin_required

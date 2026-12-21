@@ -54,7 +54,7 @@
             </div>
             <div>
               <label style="font-size:11px;font-weight:700;color:var(--muted);">Target Table (for Updates)</label>
-              <select id="cfgTable" style="width:100%;">
+              <select id="cfgTable" style="width:100%;" onchange="onPresetOrTableChange()">
                 <option value="{{ cfg.table_name }}">{{ cfg.table_name }}</option>
               </select>
             </div>
@@ -62,20 +62,28 @@
 
           <div>
             <label style="font-size:11px;font-weight:700;color:var(--muted);">Data Load Mode</label>
-            <select id="cfgFilter" style="width:100%;" onchange="toggleCustomSqlBox()">
+            <select id="cfgFilter" style="width:100%;" onchange="onPresetOrTableChange()">
               {% for k, label in filter_modes.items() %}
                 <option value="{{ k }}" {% if cfg.filter_mode == k %}selected{% endif %}>{{ label }}</option>
               {% endfor %}
             </select>
           </div>
 
-          <div id="customSqlBox" style="display:{{ 'block' if cfg.filter_mode == 'custom_sql' else 'none' }};">
-            <label style="font-size:11px;font-weight:700;color:var(--muted);">
-              Custom SQL SELECT Query (must include <code>col_code</code>, <code>reg_no</code>; optional <code>c_code</code>, <code>pap_code</code>, <code>form_sl</code>)
-            </label>
-            <textarea id="cfgCustomSql" rows="6" style="width:100%;font-family:Consolas,monospace;font-size:12px;padding:8px;border:1px solid #CBD5E1;border-radius:8px;" placeholder="SELECT col_code, c_code, reg_no, pap_code, MAX(ISNULL(form_sl,'')) AS form_sl FROM dbo.mtemp_bedhons_1y2s_24 WHERE (marks1 = '-999' OR marks1 IS NULL) AND (status != 'abs' OR status IS NULL) GROUP BY col_code, c_code, reg_no, pap_code">{{ cfg.custom_sql }}</textarea>
-            <div style="display:flex;gap:8px;align-items:center;margin-top:6px;">
+          <div id="customSqlBox">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <label style="font-size:11px;font-weight:700;color:var(--muted);">
+                Active Data Load SQL Query <span style="font-weight:400;">(edit WHERE / GROUP BY / ORDER BY directly)</span>
+              </label>
+              <span id="queryModeBadge" class="badge {{ 'badge-warn' if cfg.filter_mode == 'custom_sql' else 'badge-info' }}">
+                {{ 'Custom SQL' if cfg.filter_mode == 'custom_sql' else 'Preset SQL' }}
+              </span>
+            </div>
+            <textarea id="cfgCustomSql" rows="8" spellcheck="false"
+              oninput="markQueryAsCustom()"
+              style="width:100%;background:#0F172A;color:#E2E8F0;line-height:1.5;font-family:Consolas,'Courier New',monospace;font-size:12.5px;padding:12px;border:1px solid #334155;border-radius:8px;resize:vertical;">{{ initial_query }}</textarea>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;">
               <button class="btn btn-outline btn-sm" onclick="testCustomQuery()">Test Query</button>
+              <button class="btn btn-outline btn-sm" onclick="resetEditorToPreset()">Load Preset SQL</button>
               <span id="queryTestStatus" style="font-size:12px;color:var(--muted);"></span>
             </div>
           </div>
@@ -159,9 +167,31 @@
       window._toastTimer = setTimeout(() => { el.className = "toast"; }, 2600);
     }
 
-    function toggleCustomSqlBox() {
+    function markQueryAsCustom() {
+      document.getElementById("cfgFilter").value = "custom_sql";
+      const badge = document.getElementById("queryModeBadge");
+      badge.className = "badge badge-warn";
+      badge.textContent = "Custom SQL (Edited)";
+    }
+
+    async function onPresetOrTableChange() {
       const mode = document.getElementById("cfgFilter").value;
-      document.getElementById("customSqlBox").style.display = (mode === "custom_sql") ? "block" : "none";
+      const table = document.getElementById("cfgTable").value;
+      const res = await fetch(`/api/admin/preset-query?mode=${encodeURIComponent(mode)}&table=${encodeURIComponent(table)}`);
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById("cfgCustomSql").value = data.sql;
+        const badge = document.getElementById("queryModeBadge");
+        badge.className = (mode === "custom_sql") ? "badge badge-warn" : "badge badge-info";
+        badge.textContent = (mode === "custom_sql") ? "Custom SQL" : "Preset SQL";
+      }
+    }
+
+    async function resetEditorToPreset() {
+      const sel = document.getElementById("cfgFilter");
+      if (sel.value === "custom_sql") sel.value = "grouped_abs";
+      await onPresetOrTableChange();
+      document.getElementById("queryTestStatus").textContent = "";
     }
 
     async function testConn() {
