@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Absent Entry — Fast College-Wise Portal</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="topbar-title">NU Absent / Form SL Fast Entry</div>
+      <div class="topbar-sub" id="jobSubtitle">{{ heading }} &bull; {{ filter_label }}</div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/admin" class="btn btn-sm btn-topbar">Admin Control Panel</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- VIEW 1: COLLEGE SELECTOR -->
+    <section id="collegeSelectView">
+      <div class="card">
+        <div class="card-title">
+          <span>Select College to Start / Resume Absent Entry</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="text" id="collegeSearch" placeholder="Search College Code..." style="width:190px;" />
+            <button class="btn btn-outline btn-sm" onclick="loadColleges()">Refresh</button>
+          </div>
+        </div>
+        <div id="collegeLoading" style="color:var(--muted);padding:12px 0;">Loading colleges...</div>
+        <div id="collegeGrid" class="college-grid"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: FAST ENTRY WORKSPACE -->
+    <section id="entryWorkspace" style="display:none;">
+      <div class="card" style="padding:12px 18px;">
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+            <span class="badge badge-info" style="font-size:13px;padding:5px 12px;">College: <strong id="activeColBadge"></strong></span>
+            <span class="badge badge-muted" id="statProgress">0 / 0 Entered</span>
+            <span class="badge badge-warn" id="statMissing">0 Missing</span>
+            <span class="badge badge-muted" id="resumeIndicator"></span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <button class="btn btn-secondary btn-sm" onclick="saveAndCloseCollege()">Save &amp; Close</button>
+            <button class="btn btn-warning btn-sm" onclick="newStartCollege()">New Start</button>
+            <a id="btnExportCsv" class="btn btn-outline btn-sm" href="#" target="_blank">Export CSV</a>
+            <a id="btnPrintHtml" class="btn btn-outline btn-sm" href="#" target="_blank">Print Sheet</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- RAPID KEYBOARD ENTRY BOX -->
+      <div class="fast-box">
+        <div class="fast-meta">
+          <div>
+            <div class="fast-field-label">SL</div>
+            <div class="fast-field-val" id="fastNo">-</div>
+          </div>
+          <div>
+            <div class="fast-field-label">Reg No</div>
+            <div class="fast-field-val" id="fastReg">-</div>
+          </div>
+          <div>
+            <div class="fast-field-label">Paper Code</div>
+            <div class="fast-field-val" id="fastPap">-</div>
+          </div>
+          <div>
+            <div class="fast-field-label">Center</div>
+            <div class="fast-field-val" id="fastCenter">-</div>
+          </div>
+          <div>
+            <div class="fast-field-label">Status</div>
+            <div class="fast-field-val" id="fastStatus" style="font-size:15px;">-</div>
+          </div>
+        </div>
+
+        <div class="fast-input-row">
+          <input type="text" id="fastFormSl" placeholder="Enter Form SL..." autocomplete="off" />
+          <button class="btn btn-primary" onclick="saveFastAndNext()">Save &amp; Next (Enter)</button>
+          <button class="btn btn-outline" onclick="moveRelative(-1)">Prev (Shift+Enter)</button>
+          <button class="btn btn-outline" onclick="jumpNextMissing()">Next Missing (F2)</button>
+          <button class="btn btn-danger" onclick="markCurrentAbsent(true)">Mark Absent (Alt+A)</button>
+          <button class="btn btn-outline" onclick="markCurrentAbsent(false)">Clear Absent (Alt+C)</button>
+          <label style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;">
+            <input type="checkbox" id="chkAutoSkip" checked /> Auto-skip entered rows
+          </label>
+        </div>
+      </div>
+
+      <!-- FILTER + LIVE GRID -->
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px;">
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="text" id="rowSearch" placeholder="Search Reg No / Paper / Form SL..." style="width:240px;" />
+            <select id="rowViewFilter" onchange="renderGrid()">
+              <option value="all">All Rows in College</option>
+              <option value="missing">Missing Form SL Only</option>
+              <option value="entered">Entered Only</option>
+            </select>
+          </div>
+          <div style="font-size:12px;color:var(--muted);">
+            Tip: Click any row to focus, or edit Form SL directly in the table.
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th style="width:60px;">SL</th>
+                <th>Center</th>
+                <th>Reg No</th>
+                <th>Paper Code</th>
+                <th style="width:160px;">Form SL</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="gridBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let colleges = [];
+    let activeCollege = null;
+    let rows = [];
+    let activeIdx = 0;
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast " + (isErr ? "err" : "ok");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.className = "toast"; }, 2200);
+    }
+
+    async function loadColleges() {
+      const grid = document.getElementById("collegeGrid");
+      const loading = document.getElementById("collegeLoading");
+      loading.style.display = "block";
+      grid.innerHTML = "";
+      try {
+        const res = await fetch("/api/operator/colleges");
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || "Failed to load colleges");
+        colleges = data.colleges || [];
+        loading.style.display = "none";
+        renderColleges();
+      } catch (e) {
+        loading.textContent = "Error: " + e.message;
+      }
+    }
+
+    function renderColleges() {
+      const q = (document.getElementById("collegeSearch").value || "").trim().toLowerCase();
+      const grid = document.getElementById("collegeGrid");
+      grid.innerHTML = "";
+      const list = colleges.filter(c => !q || c.col_code.toLowerCase().includes(q));
+      if (list.length === 0) {
+        grid.innerHTML = '<div style="color:var(--muted);">No colleges found.</div>';
+        return;
+      }
+      for (const c of list) {
+        const pct = c.total_rows > 0 ? Math.round((c.entered_rows / c.total_rows) * 100) : 0;
+        const hasResume = c.progress_status === "saved_closed" || c.progress_status === "in_progress";
+        const card = document.createElement("div");
+        card.className = "college-card";
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:16px;">College ${c.col_code}</strong>
+            ${c.missing_rows === 0 && c.total_rows > 0
+              ? '<span class="badge badge-success">Done</span>'
+              : (hasResume ? `<span class="badge badge-warn">Saved @ Row ${c.last_row_index + 1}</span>` : '<span class="badge badge-muted">New</span>')}
+          </div>
+          <div style="font-size:12px;color:var(--muted);">
+            Entered: <strong>${c.entered_rows}</strong> / ${c.total_rows} &bull; Missing: <strong>${c.missing_rows}</strong>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+          <div style="display:flex;gap:8px;margin-top:4px;">
+            <button class="btn btn-primary btn-sm" style="flex:1;" onclick="openCollege('${c.col_code}', true)">
+              ${hasResume ? '▶ Resume' : '▶ Start Entry'}
+            </button>
+            ${hasResume ? `<button class="btn btn-outline btn-sm" onclick="openCollege('${c.col_code}', false)">New Start</button>` : ''}
+          </div>
+        `;
+        grid.appendChild(card);
+      }
+    }
+
+    document.getElementById("collegeSearch").addEventListener("input", renderColleges);
+
+    async function openCollege(colCode, resume) {
+      activeCollege = colCode;
+      if (!resume) {
+        await fetch("/api/operator/progress/new-start", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({col_code: colCode})
+        });
+      }
+      const res = await fetch(`/api/operator/college/${encodeURIComponent(colCode)}/rows`);
+      const data = await res.json();
+      if (!data.ok) {
+        showToast(data.error || "Failed to load college rows", true);
+        return;
+      }
+      rows = data.rows || [];
+      document.getElementById("collegeSelectView").style.display = "none";
+      document.getElementById("entryWorkspace").style.display = "block";
+      document.getElementById("activeColBadge").textContent = colCode;
+      document.getElementById("btnExportCsv").href = `/api/operator/college/${encodeURIComponent(colCode)}/export.csv`;
+      document.getElementById("btnPrintHtml").href = `/api/operator/college/${encodeURIComponent(colCode)}/print.html`;
+
+      const prog = data.progress || {};
+      if (resume && prog.last_row_index !== undefined && prog.last_row_index < rows.length) {
+        activeIdx = prog.last_row_index;
+        document.getElementById("resumeIndicator").textContent = prog.last_reg_no
+          ? `Resumed from Reg ${prog.last_reg_no}`
+          : "Resumed";
+      } else {
+        const firstMissing = rows.findIndex(r => !r.form_sl);
+        activeIdx = firstMissing >= 0 ? firstMissing : 0;
+        document.getElementById("resumeIndicator").textContent = "Fresh Start";
+      }
+
+      updateStats();
+      renderGrid();
+      focusRow(activeIdx);
+    }
+
+    function updateStats() {
+      const total = rows.length;
+      const entered = rows.filter(r => (r.form_sl || "").trim() !== "").length;
+      const missing = total - entered;
+      document.getElementById("statProgress").textContent = `${entered} / ${total} Entered`;
+      document.getElementById("statMissing").textContent = `${missing} Missing`;
+    }
+
+    function getFilteredRows() {
+      const q = (document.getElementById("rowSearch").value || "").trim().toLowerCase();
+      const vf = document.getElementById("rowViewFilter").value;
+      return rows.filter(r => {
+        if (vf === "missing" && (r.form_sl || "").trim() !== "") return false;
+        if (vf === "entered" && (r.form_sl || "").trim() === "") return false;
+        if (q) {
+          const hay = `${r.reg_no} ${r.pap_code} ${r.form_sl} ${r.c_code}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderGrid() {
+      const tbody = document.getElementById("gridBody");
+      const list = getFilteredRows();
+      tbody.innerHTML = "";
+      for (const r of list) {
+        const tr = document.createElement("tr");
+        const isAbs = (r.status || "").toLowerCase() === "abs";
+        const isEntered = (r.form_sl || "").trim() !== "";
+        tr.className = [
+          r.idx === activeIdx ? "active-row" : "",
+          isAbs ? "row-abs" : (isEntered ? "row-entered" : "")
+        ].join(" ").trim();
+        tr.dataset.idx = r.idx;
+        tr.innerHTML = `
+          <td>${r.no}</td>
+          <td>${r.c_code}</td>
+          <td style="font-family:Consolas,monospace;font-weight:600;">${r.reg_no}</td>
+          <td style="font-family:Consolas,monospace;">${r.pap_code}</td>
+          <td><input class="cell-fsl" type="text" value="${escapeHtml(r.form_sl)}" data-idx="${r.idx}" /></td>
+          <td>${isAbs ? '<span class="badge badge-warn">ABS</span>' : (isEntered ? '<span class="badge badge-success">Entered</span>' : '<span class="badge badge-muted">Pending</span>')}</td>
+        `;
+        tr.addEventListener("click", (ev) => {
+          if (ev.target.tagName !== "INPUT") focusRow(r.idx);
+        });
+        const inp = tr.querySelector("input.cell-fsl");
+        inp.addEventListener("focus", () => focusRow(r.idx, false));
+        inp.addEventListener("keydown", async (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            await saveSpecificRow(r.idx, inp.value);
+            advanceNext(ev.shiftKey ? -1 : 1);
+          }
+        });
+        inp.addEventListener("blur", async () => {
+          if (inp.value.trim() !== (rows[r.idx].form_sl || "").trim()) {
+            await saveSpecificRow(r.idx, inp.value);
+          }
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    function escapeHtml(s) {
+      return (s || "").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
+    }
+
+    function focusRow(idx, focusFastInput = true) {
+      if (rows.length === 0) return;
+      activeIdx = Math.max(0, Math.min(idx, rows.length - 1));
+      const r = rows[activeIdx];
+      document.getElementById("fastNo").textContent = r.no;
+      document.getElementById("fastReg").textContent = r.reg_no || "-";
+      document.getElementById("fastPap").textContent = r.pap_code || "-";
+      document.getElementById("fastCenter").textContent = r.c_code || "-";
+      document.getElementById("fastStatus").textContent = (r.status || "").toLowerCase() === "abs"
+        ? "ABSENT"
+        : ((r.form_sl || "").trim() ? "Entered" : "Pending");
+
+      const fastInput = document.getElementById("fastFormSl");
+      fastInput.value = r.form_sl || "";
+
+      document.querySelectorAll("#gridBody tr.active-row").forEach(tr => tr.classList.remove("active-row"));
+      const activeTr = document.querySelector(`#gridBody tr[data-idx="${activeIdx}"]`);
+      if (activeTr) {
+        activeTr.classList.add("active-row");
+        activeTr.scrollIntoView({ block: "nearest" });
+      }
+      if (focusFastInput) {
+        fastInput.focus();
+        fastInput.select();
+      }
+    }
+
+    async function saveSpecificRow(idx, newVal) {
+      const r = rows[idx];
+      const fsl = (newVal || "").trim();
+      const enteredCount = rows.filter((x, i) => i === idx ? fsl !== "" : (x.form_sl || "").trim() !== "").length;
+      const res = await fetch("/api/operator/save-row", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          col_code: activeCollege,
+          reg_no: r.reg_no,
+          pap_code: r.pap_code,
+          form_sl: fsl,
+          row_index: idx,
+          entered_count: enteredCount,
+          total_count: rows.length
+        })
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        showToast(data.error || "Save failed", true);
+        return false;
+      }
+      r.form_sl = fsl;
+      updateStats();
+      renderGrid();
+      showToast(`Saved Reg ${r.reg_no} → ${fsl || "(cleared)"}`);
+      return true;
+    }
+
+    function advanceNext(dir = 1) {
+      const autoSkip = document.getElementById("chkAutoSkip").checked;
+      if (dir > 0 && autoSkip) {
+        for (let i = activeIdx + 1; i < rows.length; i++) {
+          if (!(rows[i].form_sl || "").trim()) { focusRow(i); return; }
+        }
+      }
+      focusRow(activeIdx + dir);
+    }
+
+    async function saveFastAndNext() {
+      if (rows.length === 0) return;
+      const val = document.getElementById("fastFormSl").value;
+      const ok = await saveSpecificRow(activeIdx, val);
+      if (ok) advanceNext(1);
+    }
+
+    function moveRelative(delta) { focusRow(activeIdx + delta); }
+
+    function jumpNextMissing() {
+      for (let i = activeIdx + 1; i < rows.length; i++) {
+        if (!(rows[i].form_sl || "").trim()) { focusRow(i); return; }
+      }
+      for (let i = 0; i <= activeIdx; i++) {
+        if (!(rows[i].form_sl || "").trim()) { focusRow(i); return; }
+      }
+      showToast("All rows in this college have Form SL!");
+    }
+
+    async function markCurrentAbsent(markAbs) {
+      if (rows.length === 0) return;
+      const r = rows[activeIdx];
+      const res = await fetch("/api/operator/mark-absent", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ items: [{ reg_no: r.reg_no, pap_code: r.pap_code }], mark_absent: markAbs })
+      });
+      const data = await res.json();
+      if (!data.ok) { showToast(data.error || "Update failed", true); return; }
+      r.status = markAbs ? "abs" : "";
+      renderGrid();
+      focusRow(activeIdx);
+      showToast(markAbs ? `Marked ${r.reg_no} as ABSENT` : `Cleared ABSENT for ${r.reg_no}`);
+    }
+
+    async function saveAndCloseCollege() {
+      if (!activeCollege) return;
+      const r = rows[activeIdx] || {};
+      const entered = rows.filter(x => (x.form_sl || "").trim() !== "").length;
+      await fetch("/api/operator/progress/save-close", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          col_code: activeCollege,
+          last_reg_no: r.reg_no || "",
+          last_pap_code: r.pap_code || "",
+          last_row_index: activeIdx,
+          entered_count: entered,
+          total_count: rows.length
+        })
+      });
+      activeCollege = null;
+      document.getElementById("entryWorkspace").style.display = "none";
+      document.getElementById("collegeSelectView").style.display = "block";
+      showToast("Progress saved! You can resume anytime.");
+      loadColleges();
+    }
+
+    async function newStartCollege() {
+      if (!activeCollege) return;
+      if (!confirm(`Reset saved bookmark for College ${activeCollege} and jump to the first row?`)) return;
+      await openCollege(activeCollege, false);
+      showToast("Started fresh from beginning of college.");
+    }
+
+    document.getElementById("fastFormSl").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (e.shiftKey) moveRelative(-1);
+        else saveFastAndNext();
+      } else if (e.key === "F2") {
+        e.preventDefault();
+        jumpNextMissing();
+      } else if (e.altKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        markCurrentAbsent(true);
+      } else if (e.altKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        markCurrentAbsent(false);
+      }
+    });
+
+    document.getElementById("rowSearch").addEventListener("input", renderGrid);
+
+    loadColleges();
+  </script>
+</body>
+</html>

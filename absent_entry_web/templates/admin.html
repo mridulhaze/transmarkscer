@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Control Panel — Absent Entry Web</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="topbar-title">Admin Control Panel</div>
+      <div class="topbar-sub">Configure Database, mtemp Table, Filter Mode &amp; Monitor College Progress</div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/" class="btn btn-sm btn-topbar">Open Operator View</a>
+      <a href="/admin/logout" class="btn btn-sm btn-topbar">Sign Out</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;">
+      <!-- SQL SERVER & TABLE CONFIG -->
+      <div class="card">
+        <div class="card-title">1. Database &amp; mtemp Table Configuration</div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+            <div>
+              <label style="font-size:11px;font-weight:700;color:var(--muted);">SQL Server</label>
+              <input type="text" id="cfgServer" value="{{ cfg.server }}" style="width:100%;" />
+            </div>
+            <div>
+              <label style="font-size:11px;font-weight:700;color:var(--muted);">User ID</label>
+              <input type="text" id="cfgUid" value="{{ cfg.uid }}" style="width:100%;" />
+            </div>
+            <div>
+              <label style="font-size:11px;font-weight:700;color:var(--muted);">Password</label>
+              <input type="password" id="cfgPwd" value="{{ cfg.pwd }}" style="width:100%;" />
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn btn-outline btn-sm" onclick="testConn()">Test Connection</button>
+            <button class="btn btn-outline btn-sm" onclick="loadDatabases()">Load Databases</button>
+            <span id="connStatus" style="font-size:12px;color:var(--muted);"></span>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div>
+              <label style="font-size:11px;font-weight:700;color:var(--muted);">Database</label>
+              <select id="cfgDb" style="width:100%;" onchange="loadTables()">
+                <option value="{{ cfg.database_name }}">{{ cfg.database_name }}</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:11px;font-weight:700;color:var(--muted);">mtemp Table</label>
+              <select id="cfgTable" style="width:100%;">
+                <option value="{{ cfg.table_name }}">{{ cfg.table_name }}</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label style="font-size:11px;font-weight:700;color:var(--muted);">Active Operator Filter Mode</label>
+            <select id="cfgFilter" style="width:100%;">
+              {% for k, label in filter_modes.items() %}
+                <option value="{{ k }}" {% if cfg.filter_mode == k %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div>
+            <label style="font-size:11px;font-weight:700;color:var(--muted);">Job / Print Sheet Heading</label>
+            <input type="text" id="cfgHeading" value="{{ cfg.heading }}" style="width:100%;" />
+          </div>
+
+          <div style="display:flex;gap:10px;align-items:center;margin-top:4px;">
+            <button class="btn btn-primary" onclick="saveSettings()">Save &amp; Apply to Operator View</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- REPORTS, PRINT & SECURITY -->
+      <div class="card">
+        <div class="card-title">2. Reports, Print Sheet &amp; Security</div>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <a href="/api/admin/export.csv" target="_blank" class="btn btn-outline">Export Full CSV</a>
+            <a href="/api/admin/print.html" target="_blank" class="btn btn-secondary">Open Full Print Sheet</a>
+            <a href="/api/admin/print.html?ems=1" target="_blank" class="btn btn-outline">Print Sheet (EMS 'P')</a>
+          </div>
+          <div style="font-size:12px;color:var(--muted);">
+            Uses <code>dbo.usp_AbsentWantingHTML</code> when available, or builds the matching print-ready sheet automatically.
+          </div>
+
+          <hr style="border:none;border-top:1px solid var(--border);width:100%;" />
+
+          <div>
+            <label style="font-size:11px;font-weight:700;color:var(--muted);">Change Admin Password (optional)</label>
+            <div style="display:flex;gap:8px;margin-top:4px;">
+              <input type="password" id="cfgNewPass" placeholder="New admin password..." style="flex:1;" />
+              <button class="btn btn-outline btn-sm" onclick="changeAdminPassword()">Update Password</button>
+            </div>
+          </div>
+
+          <div>
+            <button class="btn btn-danger btn-sm" onclick="resetProgress('')">Reset All College Resume Bookmarks</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- COLLEGE PROGRESS MONITOR -->
+    <div class="card">
+      <div class="card-title">
+        <span>3. College-Wise Progress Monitor</span>
+        <button class="btn btn-outline btn-sm" onclick="loadState()">Refresh</button>
+      </div>
+      <div id="adminConnErr" style="display:none;color:var(--error);margin-bottom:10px;font-size:13px;"></div>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead>
+            <tr>
+              <th>College Code</th>
+              <th>Total Rows</th>
+              <th>Entered</th>
+              <th>Missing</th>
+              <th>Bookmark Status</th>
+              <th>Last Activity</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="adminCollegeBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast " + (isErr ? "err" : "ok");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.className = "toast"; }, 2400);
+    }
+
+    async function testConn() {
+      const status = document.getElementById("connStatus");
+      status.textContent = "Testing...";
+      const res = await fetch("/api/admin/test-connection", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          server: document.getElementById("cfgServer").value,
+          uid: document.getElementById("cfgUid").value,
+          pwd: document.getElementById("cfgPwd").value
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        status.style.color = "var(--success)";
+        status.textContent = `Connected (${data.server_name})`;
+      } else {
+        status.style.color = "var(--error)";
+        status.textContent = data.error || "Failed";
+      }
+    }
+
+    async function loadDatabases() {
+      const res = await fetch("/api/admin/databases");
+      const data = await res.json();
+      if (!data.ok) { showToast(data.error, true); return; }
+      const sel = document.getElementById("cfgDb");
+      const cur = sel.value;
+      sel.innerHTML = "";
+      for (const d of data.databases) {
+        const opt = document.createElement("option");
+        opt.value = d; opt.textContent = d;
+        if (d === cur) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      await loadTables();
+    }
+
+    async function loadTables() {
+      const dbName = document.getElementById("cfgDb").value;
+      const res = await fetch(`/api/admin/tables?db=${encodeURIComponent(dbName)}`);
+      const data = await res.json();
+      if (!data.ok) { showToast(data.error, true); return; }
+      const sel = document.getElementById("cfgTable");
+      const cur = sel.value;
+      sel.innerHTML = "";
+      for (const t of data.tables) {
+        const opt = document.createElement("option");
+        opt.value = t; opt.textContent = t;
+        if (t === cur) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    async function saveSettings() {
+      const res = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          server: document.getElementById("cfgServer").value,
+          uid: document.getElementById("cfgUid").value,
+          pwd: document.getElementById("cfgPwd").value,
+          database_name: document.getElementById("cfgDb").value,
+          table_name: document.getElementById("cfgTable").value,
+          filter_mode: document.getElementById("cfgFilter").value,
+          heading: document.getElementById("cfgHeading").value
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast("Settings saved! Operator view updated.");
+        loadState();
+      } else {
+        showToast(data.error || "Save failed", true);
+      }
+    }
+
+    async function changeAdminPassword() {
+      const p = document.getElementById("cfgNewPass").value.trim();
+      if (!p) return;
+      const res = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ new_admin_password: p })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById("cfgNewPass").value = "";
+        showToast("Admin password updated.");
+      }
+    }
+
+    async function resetProgress(colCode) {
+      const msg = colCode ? `Reset bookmark for College ${colCode}?` : "Reset ALL college resume bookmarks for this table?";
+      if (!confirm(msg)) return;
+      await fetch("/api/admin/reset-progress", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ col_code: colCode })
+      });
+      showToast("Bookmark reset.");
+      loadState();
+    }
+
+    async function loadState() {
+      const res = await fetch("/api/admin/state");
+      const data = await res.json();
+      const errEl = document.getElementById("adminConnErr");
+      if (data.conn_error) {
+        errEl.style.display = "block";
+        errEl.textContent = "SQL Connection Warning: " + data.conn_error;
+      } else {
+        errEl.style.display = "none";
+      }
+      const tbody = document.getElementById("adminCollegeBody");
+      tbody.innerHTML = "";
+      for (const c of (data.colleges || [])) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${c.col_code}</strong></td>
+          <td>${c.total_rows}</td>
+          <td style="color:var(--success);font-weight:600;">${c.entered_rows}</td>
+          <td style="color:var(--warning);font-weight:600;">${c.missing_rows}</td>
+          <td>${c.progress_status} ${c.last_reg_no ? `(Reg ${c.last_reg_no})` : ''}</td>
+          <td>${c.updated_at || '-'}</td>
+          <td>
+            <button class="btn btn-outline btn-sm" onclick="resetProgress('${c.col_code}')">Reset Bookmark</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      }
+    }
+
+    loadDatabases().then(loadState);
+  </script>
+</body>
+</html>

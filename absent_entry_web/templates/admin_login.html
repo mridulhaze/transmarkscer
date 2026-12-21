@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Login — Absent Entry Web</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="topbar-title">Admin Control Panel</div>
+      <div class="topbar-sub">NU Absent Entry Configuration &amp; Monitoring</div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/" class="btn btn-sm btn-topbar">Back to Operator Entry</a>
+    </div>
+  </header>
+
+  <main class="container" style="max-width:440px;margin-top:60px;">
+    <div class="card">
+      <div class="card-title">Admin Sign In</div>
+      {% if error %}
+        <div style="background:#FEF2F2;color:var(--error);border:1px solid #FECACA;padding:8px 12px;border-radius:8px;margin-bottom:12px;font-size:13px;">
+          {{ error }}
+        </div>
+      {% endif %}
+      <form method="POST" action="/admin/login" style="display:flex;flex-direction:column;gap:12px;">
+        <label style="font-size:12px;font-weight:600;color:var(--muted);">Admin Password</label>
+        <input type="password" name="password" placeholder="Enter admin password" autofocus required />
+        <button type="submit" class="btn btn-primary" style="justify-content:center;">Sign In to Admin Panel</button>
+        <div style="font-size:12px;color:var(--muted);">Default password: <code>admin123</code> (change inside Admin Panel).</div>
+      </form>
+    </div>
+  </main>
+</body>
+</html>
