@@ -1074,7 +1074,7 @@ namespace NU_Solver
                     e.CellStyle.ForeColor = Color.FromArgb(6, 95, 70);
                 }
             }
-            else if (dtRecords.Columns.Contains("status") && dr["status"] != DBNull.Value && string.Equals(dr["status"].ToString().Trim(), "abs", StringComparison.OrdinalIgnoreCase))
+            else if (dr.Table != null && dr.Table.Columns.Contains("status") && dr["status"] != DBNull.Value && string.Equals(dr["status"].ToString().Trim(), "abs", StringComparison.OrdinalIgnoreCase))
             {
                 e.CellStyle.BackColor = Color.FromArgb(254, 242, 242);
                 e.CellStyle.ForeColor = UITheme.ErrorRed;
