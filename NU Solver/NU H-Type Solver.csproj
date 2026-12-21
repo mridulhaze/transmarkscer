@@ -161,6 +161,9 @@
     <Compile Include="McqSolveForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="AbsentEntryForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <EmbeddedResource Include="H_solve.resx">
       <DependentUpon>H_solve.cs</DependentUpon>
     </EmbeddedResource>

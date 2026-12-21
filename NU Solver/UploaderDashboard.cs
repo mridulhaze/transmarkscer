@@ -746,6 +746,21 @@ namespace NU_Solver
             }
         }
 
+        private void btnAbsentEntry_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                using (AbsentEntryForm form = new AbsentEntryForm())
+                {
+                    form.ShowDialog(this);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error opening Absent Entry window:\n" + ex.Message, "Absent Entry Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void btnViewTranscript_Click(object sender, EventArgs e)
         {
             try

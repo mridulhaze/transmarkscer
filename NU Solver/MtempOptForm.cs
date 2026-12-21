@@ -78,6 +78,7 @@ namespace NU_Solver
         private Button btnTestOp7;
         private Button btnOpenPrintableReport;
         private Button btnExportWantingCsv;
+        private Button btnOpenAbsentEntry;
 
         // Bottom Controls
         private Panel pnlBottom;
@@ -110,6 +111,7 @@ namespace NU_Solver
             UITheme.StyleButton(btnAbsentWanting, UITheme.StyleRose);
             UITheme.StyleButton(btnOpenPrintableReport, UITheme.StyleTeal);
             UITheme.StyleButton(btnExportWantingCsv, UITheme.StyleEmerald);
+            UITheme.StyleButton(btnOpenAbsentEntry, UITheme.StyleIndigo);
 
             UITheme.StyleButton(btnSaveOp1, UITheme.StyleEmerald);
             UITheme.StyleButton(btnTestOp1, UITheme.StyleSlate);
@@ -604,14 +606,14 @@ namespace NU_Solver
             btnAbsentWanting.Text = "⚠️ Process Absent Wanting";
             btnAbsentWanting.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             btnAbsentWanting.Location = new Point(15, 24);
-            btnAbsentWanting.Size = new Size(240, 36);
+            btnAbsentWanting.Size = new Size(215, 36);
             btnAbsentWanting.Click += btnAbsentWanting_Click;
 
             lblDescOp7 = new Label();
-            lblDescOp7.Text = "Marks >4 absents as 'abs', extracts wanting courses into 'ABSENT_wanting', and creates printable verification file.";
-            lblDescOp7.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
+            lblDescOp7.Text = "Mark >4 abs, Form SL & Print Sheet.";
+            lblDescOp7.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
             lblDescOp7.ForeColor = Color.FromArgb(71, 85, 105);
-            lblDescOp7.Location = new Point(265, 32);
+            lblDescOp7.Location = new Point(438, 32);
             lblDescOp7.AutoSize = true;
 
             btnOpenPrintableReport = new Button();
@@ -658,7 +660,21 @@ namespace NU_Solver
             btnTestOp7.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnTestOp7.Click += (s, e) => TestConn(txtConnOp7.Text, "Operation 7 (Absent DB)");
 
+            btnOpenAbsentEntry = new Button();
+            btnOpenAbsentEntry.Text = "📋 Absent Entry (Form SL)";
+            btnOpenAbsentEntry.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            btnOpenAbsentEntry.Location = new Point(236, 24);
+            btnOpenAbsentEntry.Size = new Size(195, 36);
+            btnOpenAbsentEntry.Click += (s, e) =>
+            {
+                using (AbsentEntryForm frm = new AbsentEntryForm(txtConnOp7.Text))
+                {
+                    frm.ShowDialog(this);
+                }
+            };
+
             gbOp7.Controls.Add(btnAbsentWanting);
+            gbOp7.Controls.Add(btnOpenAbsentEntry);
             gbOp7.Controls.Add(lblDescOp7);
             gbOp7.Controls.Add(btnOpenPrintableReport);
             gbOp7.Controls.Add(btnExportWantingCsv);

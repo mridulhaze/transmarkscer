@@ -50,6 +50,7 @@ namespace NU_Solver
             this.btnAddUser = new System.Windows.Forms.Button();
             this.btnCreateTables = new System.Windows.Forms.Button();
             this.btnCreateMtemp = new System.Windows.Forms.Button();
+            this.btnAbsentEntry = new System.Windows.Forms.Button();
             this.btnViewTranscript = new System.Windows.Forms.Button();
             this.btnLogout = new System.Windows.Forms.Button();
             this.pnlMetrics.SuspendLayout();
@@ -362,6 +363,7 @@ namespace NU_Solver
             this.pnlBottomBar.Controls.Add(this.btnAddUser);
             this.pnlBottomBar.Controls.Add(this.btnCreateTables);
             this.pnlBottomBar.Controls.Add(this.btnCreateMtemp);
+            this.pnlBottomBar.Controls.Add(this.btnAbsentEntry);
             this.pnlBottomBar.Controls.Add(this.btnViewTranscript);
             this.pnlBottomBar.Controls.Add(this.btnLogout);
             this.pnlBottomBar.Dock = System.Windows.Forms.DockStyle.Bottom;
@@ -438,22 +440,33 @@ namespace NU_Solver
             // 
             // btnCreateMtemp
             // 
-            this.btnCreateMtemp.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
-            this.btnCreateMtemp.Location = new System.Drawing.Point(712, 6);
+            this.btnCreateMtemp.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnCreateMtemp.Location = new System.Drawing.Point(710, 6);
             this.btnCreateMtemp.Name = "btnCreateMtemp";
-            this.btnCreateMtemp.Size = new System.Drawing.Size(125, 38);
+            this.btnCreateMtemp.Size = new System.Drawing.Size(112, 38);
             this.btnCreateMtemp.TabIndex = 6;
             this.btnCreateMtemp.Text = "⚙ Mtemp OPT";
             this.btnCreateMtemp.UseVisualStyleBackColor = true;
             this.btnCreateMtemp.Click += new System.EventHandler(this.btnCreateMtemp_Click);
             // 
+            // btnAbsentEntry
+            // 
+            this.btnAbsentEntry.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnAbsentEntry.Location = new System.Drawing.Point(824, 6);
+            this.btnAbsentEntry.Name = "btnAbsentEntry";
+            this.btnAbsentEntry.Size = new System.Drawing.Size(112, 38);
+            this.btnAbsentEntry.TabIndex = 7;
+            this.btnAbsentEntry.Text = "📋 Absent Entry";
+            this.btnAbsentEntry.UseVisualStyleBackColor = true;
+            this.btnAbsentEntry.Click += new System.EventHandler(this.btnAbsentEntry_Click);
+            // 
             // btnViewTranscript
             // 
-            this.btnViewTranscript.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
-            this.btnViewTranscript.Location = new System.Drawing.Point(825, 6);
+            this.btnViewTranscript.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnViewTranscript.Location = new System.Drawing.Point(940, 6);
             this.btnViewTranscript.Name = "btnViewTranscript";
-            this.btnViewTranscript.Size = new System.Drawing.Size(195, 38);
-            this.btnViewTranscript.TabIndex = 7;
+            this.btnViewTranscript.Size = new System.Drawing.Size(166, 38);
+            this.btnViewTranscript.TabIndex = 8;
             this.btnViewTranscript.Text = "📜 Transcript & Certificate";
             this.btnViewTranscript.UseVisualStyleBackColor = true;
             this.btnViewTranscript.Click += new System.EventHandler(this.btnViewTranscript_Click);
@@ -461,11 +474,11 @@ namespace NU_Solver
             // btnLogout
             // 
             this.btnLogout.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
-            this.btnLogout.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
-            this.btnLogout.Location = new System.Drawing.Point(1030, 6);
+            this.btnLogout.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnLogout.Location = new System.Drawing.Point(1110, 6);
             this.btnLogout.Name = "btnLogout";
-            this.btnLogout.Size = new System.Drawing.Size(120, 38);
-            this.btnLogout.TabIndex = 8;
+            this.btnLogout.Size = new System.Drawing.Size(90, 38);
+            this.btnLogout.TabIndex = 9;
             this.btnLogout.Text = "🚪 Logout";
             this.btnLogout.UseVisualStyleBackColor = true;
             this.btnLogout.Click += new System.EventHandler(this.btnLogout_Click);
@@ -474,7 +487,7 @@ namespace NU_Solver
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(1180, 584);
+            this.ClientSize = new System.Drawing.Size(1250, 584);
             this.Controls.Add(this.pnlMainLayout);
             this.Controls.Add(this.pnlBottomBar);
             this.Controls.Add(this.pnlMetrics);
@@ -532,6 +545,7 @@ namespace NU_Solver
         private System.Windows.Forms.Button btnAddUser;
         private System.Windows.Forms.Button btnCreateTables;
         private System.Windows.Forms.Button btnCreateMtemp;
+        private System.Windows.Forms.Button btnAbsentEntry;
         private System.Windows.Forms.Button btnViewTranscript;
         private System.Windows.Forms.Button btnLogout;
         private System.Windows.Forms.Panel pnlFileActions;
