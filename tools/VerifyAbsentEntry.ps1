@@ -25,10 +25,28 @@ $frm.Location = New-Object System.Drawing.Point(-32000, -32000)
 
 $cmbDb = $frm.GetType().GetField("cmbDatabase", 36).GetValue($frm)
 $cmbTbl = $frm.GetType().GetField("cmbTable", 36).GetValue($frm)
+$cmbFlt = $frm.GetType().GetField("cmbFilter", 36).GetValue($frm)
 $dgv = $frm.GetType().GetField("dgvAbsent", 36).GetValue($frm)
 Write-Host "  [PASS] Databases loaded: $($cmbDb.Items.Count) (selected: $($cmbDb.SelectedItem))"
 Write-Host "  [PASS] Tables loaded in $($cmbDb.SelectedItem): $($cmbTbl.Items.Count) (selected: $($cmbTbl.SelectedItem))"
-Write-Host "  [PASS] Absent/Wanting rows loaded: $($dgv.Rows.Count)"
+Write-Host "  [PASS] Filter 0 (Absent/Wanting Only) rows: $($dgv.Rows.Count)"
+
+# Test Filter 1: Grouped (col_code, c_code, reg_no, pap_code)
+$cmbFlt.SelectedIndex = 1
+Write-Host "  [PASS] Filter 1 (Grouped Col, Center, Reg, Paper) rows: $($dgv.Rows.Count)"
+if ($dgv.Rows.Count -ne 139) { throw "Expected 139 grouped rows, got $($dgv.Rows.Count)" }
+
+# Test Filter 2: Grouped + ems_present = 'P'
+$cmbFlt.SelectedIndex = 2
+Write-Host "  [PASS] Filter 2 (Absent/Wanting + EMS Present 'P') rows: $($dgv.Rows.Count)"
+if ($dgv.Rows.Count -ne 57) { throw "Expected 57 ems_present='P' rows, got $($dgv.Rows.Count)" }
+
+# Test EMS Present ('P') HTML sheet generation
+$htmlEms = [NU_Solver.AbsentEntryForm]::GenerateAbsentWantingHtml($connStrProcessA, "dbo.mtemp_bedhons_1y2s_24", "Bed.Hons 2s 2024 EMS Present Absent List", $true)
+if ([string]::IsNullOrEmpty($htmlEms) -or -not $htmlEms.Contains("Total Absent/Wanting: 57")) {
+    throw "Expected Total Absent/Wanting: 57 in EMS Present HTML!"
+}
+Write-Host "  [PASS] GenerateAbsentWantingHtml(emsPresentOnly=true) verified (57 rows)."
 
 $frm.Show()
 [System.Windows.Forms.Application]::DoEvents()

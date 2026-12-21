@@ -39,11 +39,13 @@ namespace NU_Solver
         private Button btnQuickSave;
         private Button btnMarkAbsent;
         private Button btnClearAbsent;
+        private Button btnExportGrid;
         private DataGridView dgvAbsent;
 
         // Tab 2: Print Sheet (usp_AbsentWantingHTML)
         private Panel pnlPrintTop;
         private TextBox txtHeading;
+        private CheckBox chkPrintEmsPresentOnly;
         private Button btnGenerateHtml;
         private Button btnPrintSheet;
         private Button btnPrintPreviewSheet;
@@ -75,6 +77,7 @@ namespace NU_Solver
             UITheme.StyleButton(btnQuickSave, UITheme.StyleEmerald);
             UITheme.StyleButton(btnMarkAbsent, UITheme.StyleRose);
             UITheme.StyleButton(btnClearAbsent, UITheme.StyleSlate);
+            UITheme.StyleButton(btnExportGrid, UITheme.StyleTeal);
             UITheme.StyleButton(btnGenerateHtml, UITheme.StyleIndigo);
             UITheme.StyleButton(btnPrintSheet, UITheme.StyleEmerald);
             UITheme.StyleButton(btnPrintPreviewSheet, UITheme.StyleSky);
@@ -140,13 +143,15 @@ namespace NU_Solver
             cmbFilter = new ComboBox
             {
                 Location = new Point(82, 45),
-                Width = 210,
+                Width = 305,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Font = new Font("Segoe UI", 9f)
             };
             cmbFilter.Items.AddRange(new object[]
             {
                 "Absent / Wanting Only",
+                "Absent / Wanting (Grouped: Col, Center, Reg, Paper)",
+                "Absent / Wanting + EMS Present ('P')",
                 "Missing Form SL Only",
                 "With Form SL Only",
                 "Marked Absent (status='abs')",
@@ -155,11 +160,11 @@ namespace NU_Solver
             cmbFilter.SelectedIndex = 0;
             cmbFilter.SelectedIndexChanged += (s, e) => LoadTableData();
 
-            Label lblSearch = new Label { Text = "Search (Reg / Paper / Col / Form SL):", Location = new Point(304, 48), AutoSize = true, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+            Label lblSearch = new Label { Text = "Search:", Location = new Point(398, 48), AutoSize = true, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
             txtSearch = new TextBox
             {
-                Location = new Point(530, 45),
-                Width = 200,
+                Location = new Point(455, 45),
+                Width = 225,
                 Font = new Font("Segoe UI", 9.5f)
             };
             txtSearch.KeyDown += (s, e) =>
@@ -176,7 +181,7 @@ namespace NU_Solver
             btnLoad = new Button
             {
                 Text = "🔄 Load / Refresh",
-                Location = new Point(745, 42),
+                Location = new Point(692, 42),
                 Size = new Size(135, 30),
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold)
             };
@@ -282,10 +287,19 @@ namespace NU_Solver
             };
             btnClearAbsent.Click += (s, e) => SetSelectedStatus("", false);
 
+            btnExportGrid = new Button
+            {
+                Text = "📥 Export CSV",
+                Location = new Point(946, 9),
+                Size = new Size(112, 30),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold)
+            };
+            btnExportGrid.Click += BtnExportGrid_Click;
+
             pnlQuickEntry.Controls.AddRange(new Control[]
             {
                 lblQReg, txtQuickReg, lblQPap, txtQuickPap, lblQFsl, txtQuickFormSl,
-                btnQuickSave, btnMarkAbsent, btnClearAbsent
+                btnQuickSave, btnMarkAbsent, btnClearAbsent, btnExportGrid
             });
 
             dgvAbsent = new DataGridView
@@ -320,15 +334,23 @@ namespace NU_Solver
             txtHeading = new TextBox
             {
                 Location = new Point(76, 11),
-                Width = 340,
+                Width = 270,
                 Font = new Font("Segoe UI", 9.5f)
+            };
+
+            chkPrintEmsPresentOnly = new CheckBox
+            {
+                Text = "EMS Present ('P')",
+                Location = new Point(354, 13),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold)
             };
 
             btnGenerateHtml = new Button
             {
                 Text = "⚡ Generate Absent Sheet",
-                Location = new Point(426, 9),
-                Size = new Size(180, 30),
+                Location = new Point(485, 9),
+                Size = new Size(175, 30),
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold)
             };
             btnGenerateHtml.Click += BtnGenerateHtml_Click;
@@ -336,8 +358,8 @@ namespace NU_Solver
             btnPrintSheet = new Button
             {
                 Text = "🖨️ Print",
-                Location = new Point(614, 9),
-                Size = new Size(86, 30),
+                Location = new Point(668, 9),
+                Size = new Size(82, 30),
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 Enabled = false
             };
@@ -354,8 +376,8 @@ namespace NU_Solver
             btnPrintPreviewSheet = new Button
             {
                 Text = "👁️ Preview",
-                Location = new Point(706, 9),
-                Size = new Size(96, 30),
+                Location = new Point(756, 9),
+                Size = new Size(92, 30),
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 Enabled = false
             };
@@ -372,8 +394,8 @@ namespace NU_Solver
             btnOpenBrowserSheet = new Button
             {
                 Text = "🌐 Browser",
-                Location = new Point(808, 9),
-                Size = new Size(96, 30),
+                Location = new Point(854, 9),
+                Size = new Size(92, 30),
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 Enabled = false
             };
@@ -388,8 +410,8 @@ namespace NU_Solver
             btnSaveHtmlSheet = new Button
             {
                 Text = "💾 Save HTML",
-                Location = new Point(910, 9),
-                Size = new Size(105, 30),
+                Location = new Point(952, 9),
+                Size = new Size(102, 30),
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 Enabled = false
             };
@@ -397,7 +419,7 @@ namespace NU_Solver
 
             pnlPrintTop.Controls.AddRange(new Control[]
             {
-                lblHeading, txtHeading, btnGenerateHtml, btnPrintSheet,
+                lblHeading, txtHeading, chkPrintEmsPresentOnly, btnGenerateHtml, btnPrintSheet,
                 btnPrintPreviewSheet, btnOpenBrowserSheet, btnSaveHtmlSheet
             });
 
@@ -615,37 +637,82 @@ namespace NU_Solver
                     if (selectCols.Count == 0) selectCols.Add("*");
 
                     int filterIdx = cmbFilter != null ? cmbFilter.SelectedIndex : 0;
-                    string where = "";
-                    string topClause = "";
+                    string sql = "";
 
-                    if (filterIdx == 0 && hasMarks1 && hasStatus)
+                    if (filterIdx == 1 || filterIdx == 2)
                     {
-                        where = " WHERE (marks1 = -999 OR marks1 IS NULL) AND (status <> 'abs' OR status IS NULL)";
-                    }
-                    else if (filterIdx == 1 && hasFormSl)
-                    {
-                        where = " WHERE form_sl IS NULL OR LTRIM(RTRIM(form_sl)) = ''";
-                    }
-                    else if (filterIdx == 2 && hasFormSl)
-                    {
-                        where = " WHERE form_sl IS NOT NULL AND LTRIM(RTRIM(form_sl)) <> ''";
-                    }
-                    else if (filterIdx == 3 && hasStatus)
-                    {
-                        where = " WHERE status = 'abs'";
-                    }
-                    else if (filterIdx == 4)
-                    {
-                        topClause = "TOP 1000 ";
-                    }
+                        // Grouped wanting queries (all absent/wanting or ems_present = 'P')
+                        bool emsOnly = (filterIdx == 2);
+                        if (emsOnly && !cols.Contains("ems_present"))
+                        {
+                            MessageBox.Show("Column 'ems_present' does not exist in table " + rawTable + ".", "Column Missing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            dtRecords = new DataTable();
+                            dgvAbsent.DataSource = dtRecords;
+                            UpdateStats();
+                            return;
+                        }
 
-                    string orderBy = "";
-                    if (cols.Contains("col_code") && cols.Contains("reg_no") && cols.Contains("pap_code"))
-                        orderBy = " ORDER BY col_code, reg_no, pap_code";
-                    else if (cols.Contains("reg_no"))
-                        orderBy = " ORDER BY reg_no";
+                        string colSel = cols.Contains("col_code") ? "col_code" : "''";
+                        string cSel = cols.Contains("c_code") ? "c_code" : "''";
+                        string fslExpr = cols.Contains("form_sl") ? "MAX(ISNULL(form_sl, '')) AS [form_sl]" : "'' AS [form_sl]";
 
-                    string sql = "SELECT " + topClause + string.Join(", ", selectCols.ToArray()) + " FROM " + quotedTable + where + orderBy;
+                        List<string> grpCols = new List<string>();
+                        if (cols.Contains("col_code")) grpCols.Add("col_code");
+                        if (cols.Contains("c_code")) grpCols.Add("c_code");
+                        if (cols.Contains("reg_no")) grpCols.Add("reg_no");
+                        if (cols.Contains("pap_code")) grpCols.Add("pap_code");
+                        string grpBy = grpCols.Count > 0 ? " GROUP BY " + string.Join(", ", grpCols.ToArray()) : "";
+                        string orderExpr = grpCols.Count > 0 ? string.Join(", ", grpCols.ToArray()) : "reg_no";
+
+                        string whereGrouped = (hasMarks1 && hasStatus)
+                            ? " WHERE (marks1 = -999 OR marks1 IS NULL) AND (status <> 'abs' OR status IS NULL)" + (emsOnly ? " AND ems_present = 'P'" : "")
+                            : (emsOnly ? " WHERE ems_present = 'P'" : "");
+
+                        sql = string.Format(
+                            "SELECT ROW_NUMBER() OVER (ORDER BY {0}) AS [no], {1} AS [col_code], {2} AS [c_code], reg_no, pap_code, {3} FROM {4}{5}{6} ORDER BY {7}",
+                            orderExpr,
+                            colSel,
+                            cSel,
+                            fslExpr,
+                            quotedTable,
+                            whereGrouped,
+                            grpBy,
+                            cols.Contains("col_code") ? "col_code, reg_no, pap_code" : orderExpr);
+                    }
+                    else
+                    {
+                        string where = "";
+                        string topClause = "";
+
+                        if (filterIdx == 0 && hasMarks1 && hasStatus)
+                        {
+                            where = " WHERE (marks1 = -999 OR marks1 IS NULL) AND (status <> 'abs' OR status IS NULL)";
+                        }
+                        else if (filterIdx == 3 && hasFormSl)
+                        {
+                            where = " WHERE form_sl IS NULL OR LTRIM(RTRIM(form_sl)) = ''";
+                        }
+                        else if (filterIdx == 4 && hasFormSl)
+                        {
+                            where = " WHERE form_sl IS NOT NULL AND LTRIM(RTRIM(form_sl)) <> ''";
+                        }
+                        else if (filterIdx == 5 && hasStatus)
+                        {
+                            where = " WHERE status = 'abs'";
+                        }
+                        else if (filterIdx == 6)
+                        {
+                            topClause = "TOP 1000 ";
+                        }
+
+                        string orderBy = "";
+                        if (cols.Contains("col_code") && cols.Contains("reg_no") && cols.Contains("pap_code"))
+                            orderBy = " ORDER BY col_code, reg_no, pap_code";
+                        else if (cols.Contains("reg_no"))
+                            orderBy = " ORDER BY reg_no";
+
+                        sql = "SELECT " + topClause + string.Join(", ", selectCols.ToArray()) + " FROM " + quotedTable + where + orderBy;
+                    }
 
                     dtRecords = new DataTable();
                     using (SqlCommand cmd = new SqlCommand(sql, con))
@@ -688,6 +755,7 @@ namespace NU_Solver
                 col.ReadOnly = !editable;
             }
 
+            if (dgvAbsent.Columns["no"] != null) { dgvAbsent.Columns["no"].HeaderText = "No"; dgvAbsent.Columns["no"].Width = 55; }
             if (dgvAbsent.Columns["reg_no"] != null) { dgvAbsent.Columns["reg_no"].HeaderText = "Reg No"; dgvAbsent.Columns["reg_no"].Width = 115; }
             if (dgvAbsent.Columns["exm_roll"] != null) { dgvAbsent.Columns["exm_roll"].HeaderText = "Exam Roll"; dgvAbsent.Columns["exm_roll"].Width = 115; }
             if (dgvAbsent.Columns["pap_code"] != null) { dgvAbsent.Columns["pap_code"].HeaderText = "Paper Code"; dgvAbsent.Columns["pap_code"].Width = 85; }
@@ -736,16 +804,21 @@ namespace NU_Solver
             int missingFsl = 0;
             int absMarked = 0;
 
+            bool colHasStatus = dtRecords.Columns.Contains("status");
+            bool colHasFormSl = dtRecords.Columns.Contains("form_sl");
+            bool colHasMarks1 = dtRecords.Columns.Contains("marks1");
+            bool isGroupedWanting = (cmbFilter != null && (cmbFilter.SelectedIndex == 1 || cmbFilter.SelectedIndex == 2));
+
             foreach (DataRow r in dtRecords.Rows)
             {
                 if (r.RowState == DataRowState.Deleted) continue;
-                string st = hasStatus && r["status"] != DBNull.Value ? r["status"].ToString().Trim() : "";
-                string fsl = hasFormSl && r["form_sl"] != DBNull.Value ? r["form_sl"].ToString().Trim() : "";
-                bool isMissingMk = hasMarks1 && (r["marks1"] == DBNull.Value || Convert.ToDouble(r["marks1"]) == -999);
+                string st = colHasStatus && r["status"] != DBNull.Value ? r["status"].ToString().Trim() : "";
+                string fsl = colHasFormSl && r["form_sl"] != DBNull.Value ? r["form_sl"].ToString().Trim() : "";
+                bool isMissingMk = colHasMarks1 && (r["marks1"] == DBNull.Value || Convert.ToDouble(r["marks1"]) == -999);
 
                 if (string.Equals(st, "abs", StringComparison.OrdinalIgnoreCase))
                     absMarked++;
-                else if (isMissingMk)
+                else if (isMissingMk || isGroupedWanting)
                     wanting++;
 
                 if (string.IsNullOrEmpty(fsl))
@@ -1001,7 +1074,7 @@ namespace NU_Solver
                     e.CellStyle.ForeColor = Color.FromArgb(6, 95, 70);
                 }
             }
-            else if (hasStatus && dr["status"] != DBNull.Value && string.Equals(dr["status"].ToString().Trim(), "abs", StringComparison.OrdinalIgnoreCase))
+            else if (dtRecords.Columns.Contains("status") && dr["status"] != DBNull.Value && string.Equals(dr["status"].ToString().Trim(), "abs", StringComparison.OrdinalIgnoreCase))
             {
                 e.CellStyle.BackColor = Color.FromArgb(254, 242, 242);
                 e.CellStyle.ForeColor = UITheme.ErrorRed;
@@ -1018,10 +1091,11 @@ namespace NU_Solver
 
             string rawTable = cmbTable.SelectedItem.ToString();
             string heading = string.IsNullOrEmpty(txtHeading.Text.Trim()) ? rawTable + " Absent List" : txtHeading.Text.Trim();
+            bool emsPresentOnly = (chkPrintEmsPresentOnly != null && chkPrintEmsPresentOnly.Checked);
 
             try
             {
-                string html = GenerateAbsentWantingHtml(BuildConnStrForSelectedDb(), rawTable, heading);
+                string html = GenerateAbsentWantingHtml(BuildConnStrForSelectedDb(), rawTable, heading, emsPresentOnly);
                 if (string.IsNullOrEmpty(html))
                 {
                     MessageBox.Show("No absent/wanting records found in " + rawTable + ".", "Empty Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1047,18 +1121,21 @@ namespace NU_Solver
             }
         }
 
-        public static string GenerateAbsentWantingHtml(string connStr, string tableName, string heading)
+        public static string GenerateAbsentWantingHtml(string connStr, string tableName, string heading, bool emsPresentOnly = false)
         {
             using (SqlConnection con = new SqlConnection(connStr))
             {
                 con.Open();
 
-                // 1. Prefer dbo.usp_AbsentWantingHTML if it exists in the target database
+                // 1. Prefer dbo.usp_AbsentWantingHTML if it exists in the target database (when not filtering by ems_present='P')
                 bool hasProc = false;
-                using (SqlCommand cmdChk = new SqlCommand("SELECT OBJECT_ID('dbo.usp_AbsentWantingHTML', 'P')", con))
+                if (!emsPresentOnly)
                 {
-                    object obj = cmdChk.ExecuteScalar();
-                    hasProc = (obj != null && obj != DBNull.Value);
+                    using (SqlCommand cmdChk = new SqlCommand("SELECT OBJECT_ID('dbo.usp_AbsentWantingHTML', 'P')", con))
+                    {
+                        object obj = cmdChk.ExecuteScalar();
+                        hasProc = (obj != null && obj != DBNull.Value);
+                    }
                 }
 
                 if (hasProc)
@@ -1077,7 +1154,7 @@ namespace NU_Solver
                     }
                 }
 
-                // 2. Fallback: build the exact same compact print-ready HTML directly in C#
+                // 2. Fallback (or emsPresentOnly): build the exact same compact print-ready HTML directly in C#
                 string quotedTable = QuoteSchemaTable(tableName);
                 string tblOnly = tableName.Contains(".") ? tableName.Substring(tableName.IndexOf('.') + 1).Trim('[', ']') : tableName.Trim('[', ']');
 
@@ -1093,13 +1170,17 @@ namespace NU_Solver
 
                 string cCodeExpr = cols.Contains("c_code") ? "ISNULL(CAST(c_code AS NVARCHAR(50)), '')" : "''";
                 string colCodeExpr = cols.Contains("col_code") ? "ISNULL(CAST(col_code AS NVARCHAR(50)), '')" : "''";
-                string fslExpr = cols.Contains("form_sl") ? "ISNULL(CAST(form_sl AS NVARCHAR(30)), '')" : "''";
+                string fslExpr = cols.Contains("form_sl") ? "MAX(ISNULL(CAST(form_sl AS NVARCHAR(30)), ''))" : "''";
                 string where = (cols.Contains("marks1") && cols.Contains("status"))
                     ? "WHERE (marks1 = -999 OR marks1 IS NULL) AND (status <> 'abs' OR status IS NULL)"
-                    : "";
+                    : "WHERE 1=1";
+                if (emsPresentOnly && cols.Contains("ems_present"))
+                {
+                    where += " AND ems_present = 'P'";
+                }
 
                 string sql = string.Format(
-                    "SELECT {0} AS col_code, {1} AS c_code, CAST(reg_no AS NVARCHAR(30)) AS reg_no, CAST(pap_code AS NVARCHAR(30)) AS pap_code, {2} AS form_sl FROM {3} {4} ORDER BY {0}, {1}, reg_no, pap_code",
+                    "SELECT {0} AS col_code, {1} AS c_code, CAST(reg_no AS NVARCHAR(30)) AS reg_no, CAST(pap_code AS NVARCHAR(30)) AS pap_code, {2} AS form_sl FROM {3} {4} GROUP BY {0}, {1}, reg_no, pap_code ORDER BY {0}, {1}, reg_no, pap_code",
                     colCodeExpr, cCodeExpr, fslExpr, quotedTable, where);
 
                 DataTable dt = new DataTable();
@@ -1162,6 +1243,29 @@ namespace NU_Solver
                 }
                 sb.AppendLine("</tbody></table></div></body></html>");
                 return sb.ToString();
+            }
+        }
+
+        private void BtnExportGrid_Click(object sender, EventArgs e)
+        {
+            if (dtRecords == null || dtRecords.DefaultView.Count == 0)
+            {
+                MessageBox.Show("No rows to export.", "Empty", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog sfd = new SaveFileDialog())
+            {
+                sfd.Title = "Export Filtered Absent / Wanting List";
+                sfd.Filter = "CSV (Comma delimited) (*.csv)|*.csv";
+                string tbl = cmbTable.SelectedItem != null ? cmbTable.SelectedItem.ToString().Replace(".", "_") : "mtemp";
+                sfd.FileName = tbl + "_absent_wanting.csv";
+                if (sfd.ShowDialog(this) == DialogResult.OK)
+                {
+                    DataTable dtExport = dtRecords.DefaultView.ToTable();
+                    Database.ExportDataTableToCsv(dtExport, sfd.FileName);
+                    MessageBox.Show(string.Format("Exported {0:N0} rows to:\n{1}", dtExport.Rows.Count, sfd.FileName),
+                        "Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
             }
         }
 
